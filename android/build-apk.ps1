@@ -4,7 +4,7 @@
     在 Windows 环境下无 bash/zip 依赖构建显示器伴侣 APK（GProControlBLE.apk）。
 #>
 param(
-    [string]$AndroidSdk = $(if ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } elseif ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { 'J:\Dev\android-sdk' }),
+    [string]$AndroidSdk = $(if ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } elseif ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { Join-Path $env:LOCALAPPDATA 'Android\Sdk' }),
     [string]$JavaHome   = $(if ($env:JAVA_HOME) { $env:JAVA_HOME } else { 'C:\Program Files\Java\jdk-17.0.1' }),
     [string]$ReleaseVersion = ''
 )

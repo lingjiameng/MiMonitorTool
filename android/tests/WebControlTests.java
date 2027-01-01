@@ -320,6 +320,114 @@ public final class WebControlTests {
         }
     }
 
+    private static void testMicStreamHandler() throws Exception {
+        check(MicStreamHandler.isMicStreamLine("MIC_STREAM ABC1234567".getBytes(StandardCharsets.ISO_8859_1)), "MIC_STREAM with token");
+        check(MicStreamHandler.isMicStreamLine("MIC_STREAM".getBytes(StandardCharsets.ISO_8859_1)), "bare MIC_STREAM routed to mic handler");
+        check(!MicStreamHandler.isMicStreamLine("AUTH ABC1234567".getBytes(StandardCharsets.ISO_8859_1)), "AUTH not mic");
+        check(!MicStreamHandler.isMicStreamLine("GET / HTTP/1.1".getBytes(StandardCharsets.ISO_8859_1)), "HTTP not mic");
+        check(!MicStreamHandler.isMicStreamLine("MIC_STREAM2 foo".getBytes(StandardCharsets.ISO_8859_1)), "prefix collision rejected");
+
+        AtomicBoolean enabled = new AtomicBoolean(false);
+        AtomicBoolean blocked = new AtomicBoolean(false);
+        AtomicBoolean captureClosed = new AtomicBoolean(false);
+
+        MicStreamHandler handler = new MicStreamHandler(
+                () -> "TESTTOKEN9",
+                enabled::get,
+                new MicStreamHandler.AuthRateLimiter() {
+                    @Override
+                    public boolean isBlocked(String remoteIp) {
+                        return blocked.get();
+                    }
+
+                    @Override
+                    public void recordResult(String remoteIp, boolean success) {}
+                },
+                () -> new MicStreamHandler.AudioCapture() {
+                    private int chunksLeft = 2;
+                    private volatile boolean stopped = false;
+
+                    @Override
+                    public int sampleRate() { return 48000; }
+
+                    @Override
+                    public int channels() { return 1; }
+
+                    @Override
+                    public int bitsPerSample() { return 16; }
+
+                    @Override
+                    public int read(byte[] buffer, int offset, int length) {
+                        if (stopped || chunksLeft <= 0) return 0;
+                        chunksLeft--;
+                        for (int i = 0; i < length; i++) buffer[offset + i] = (byte) (i & 0xFF);
+                        return length;
+                    }
+
+                    @Override
+                    public void stopCapture() { stopped = true; }
+
+                    @Override
+                    public void close() { captureClosed.set(true); }
+                },
+                st -> {},
+                27892);
+
+        // Helper to send a single first line to MicStreamHandler over loopback
+        java.util.function.Function<String, byte[]> runOne = firstLineStr -> {
+            try (ServerSocket ss = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+                int port = ss.getLocalPort();
+                Thread server = new Thread(() -> {
+                    try (Socket srv = ss.accept()) {
+                        OutputStream out = srv.getOutputStream();
+                        handler.handle(srv, firstLineStr.getBytes(StandardCharsets.UTF_8), out);
+                    } catch (Exception e) {
+                        throw new RuntimeException(e);
+                    }
+                });
+                server.start();
+                ByteArrayOutputStream resp = new ByteArrayOutputStream();
+                try (Socket cli = new Socket(InetAddress.getLoopbackAddress(), port)) {
+                    cli.setSoTimeout(3000);
+                    byte[] buf = new byte[4096];
+                    int n;
+                    while ((n = cli.getInputStream().read(buf)) >= 0) {
+                        resp.write(buf, 0, n);
+                    }
+                }
+                server.join(3000);
+                return resp.toByteArray();
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        };
+
+        // 1. Disabled -> GPMIC_DISABLED
+        String rDisabled = new String(runOne.apply("MIC_STREAM TESTTOKEN9"), StandardCharsets.UTF_8);
+        check("GPMIC_DISABLED\n".equals(rDisabled), "disabled returns GPMIC_DISABLED");
+
+        // 2. Enabled + rate-limited -> GPMIC_RATE_LIMITED
+        enabled.set(true);
+        blocked.set(true);
+        String rLimited = new String(runOne.apply("MIC_STREAM TESTTOKEN9"), StandardCharsets.UTF_8);
+        check("GPMIC_RATE_LIMITED\n".equals(rLimited), "rate-limited returns GPMIC_RATE_LIMITED");
+        blocked.set(false);
+
+        // 3. Wrong token -> GPMIC_UNAUTHORIZED
+        String rUnauth = new String(runOne.apply("MIC_STREAM WRONGTOKEN"), StandardCharsets.UTF_8);
+        check("GPMIC_UNAUTHORIZED\n".equals(rUnauth), "wrong token returns GPMIC_UNAUTHORIZED");
+
+        // 4. Valid token -> 10-byte GPMC header + 2 * 1920 bytes PCM, and capture closed
+        byte[] streamOut = runOne.apply("MIC_STREAM TESTTOKEN9");
+        check(streamOut.length == 10 + 2 * 1920, "header(10) + 2 chunks(3840) received, got " + streamOut.length);
+        check(streamOut[0] == 'G' && streamOut[1] == 'P' && streamOut[2] == 'M' && streamOut[3] == 'C', "GPMC magic");
+        int rate = ((streamOut[4] & 0xFF) << 24) | ((streamOut[5] & 0xFF) << 16)
+                | ((streamOut[6] & 0xFF) << 8) | (streamOut[7] & 0xFF);
+        check(rate == 48000, "sample rate 48000");
+        check(streamOut[8] == 1 && streamOut[9] == 16, "mono 16-bit");
+        check(captureClosed.get(), "capture released on stream end");
+    }
+
     public static void main(String[] args) throws Exception {
         if (args.length == 2 && "--dump-qr".equals(args[0])) {
             boolean[][] m = QrCode.encode(args[1]);
@@ -335,6 +443,7 @@ public final class WebControlTests {
         testHttpHelpers();
         testHttpHandlerEndToEnd();
         testQrCode();
+        testMicStreamHandler();
         System.out.println("ALL JAVA WEB CONTROL TESTS PASSED (" + passed + " assertions)");
     }
 }

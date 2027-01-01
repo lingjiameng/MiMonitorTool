@@ -70,7 +70,10 @@ AppState::AppState(Dispatch dispatch) : m_dispatch(std::move(dispatch))
     }
 }
 
-AppState::~AppState() = default;
+AppState::~AppState()
+{
+    if (m_micClient) m_micClient->Stop();
+}
 
 TrayProtocol::Snapshot AppState::Snapshot() const
 {
@@ -113,6 +116,8 @@ TrayProtocol::Snapshot AppState::Snapshot() const
     wcsncpy_s(snap.latestVersion, Config::Utf8ToWide(m_latestVersion).c_str(), _TRUNCATE);
     wcsncpy_s(snap.updateUrl, m_updateUrl.c_str(), _TRUNCATE);
     wcsncpy_s(snap.updateMessage, m_updateMessage.c_str(), _TRUNCATE);
+    snap.micStreaming = m_micStreaming;
+    wcsncpy_s(snap.micStatus, m_micStatus.c_str(), _TRUNCATE);
     return snap;
 }
 
@@ -239,10 +244,49 @@ bool AppState::UpdateResolvedModel()
     return changed;
 }
 
+void AppState::SyncMicClient()
+{
+    bool enabled = Config::MicStreamEnabled();
+    if (!enabled)
+    {
+        if (m_micClient)
+        {
+            m_micClient->Stop();
+            m_micClient.reset();
+        }
+        m_micStatus = L"已关闭";
+        m_micStreaming = false;
+        return;
+    }
+
+    if (!m_micClient)
+    {
+        std::weak_ptr<AppState> weak = weak_from_this();
+        m_micClient = std::make_unique<Mic::Client>([weak](std::wstring const& status, bool streaming) {
+            if (auto self = weak.lock())
+            {
+                self->Post([weak, status, streaming] {
+                    if (auto s = weak.lock())
+                    {
+                        s->m_micStatus = status;
+                        s->m_micStreaming = streaming;
+                        s->Notify();
+                    }
+                });
+            }
+        });
+    }
+
+    std::wstring hostPort = Config::LanAddress().value_or(L"");
+    float gain = static_cast<float>(Config::MicStreamGainPercent()) / 100.0f;
+    m_micClient->Configure(true, hostPort, Config::BleToken(), gain, Config::MicStreamDevice());
+}
+
 void AppState::ReloadSettings()
 {
     UpdateResolvedModel();
     PollWindowsHdr();
+    SyncMicClient();
     Notify();
 }
 
@@ -530,6 +574,7 @@ void AppState::DeviceChanged()
     m_bleError = Ble::Error::None;
     CancelDrags();
     m_volumeHoldUntil = m_backlightHoldUntil = {};
+    SyncMicClient();
     Notify();
     Refresh();
 }

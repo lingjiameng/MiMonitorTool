@@ -239,6 +239,34 @@ bool Config::SetIgnoredUpdateVersion(std::string const& version)
     return WriteString(L"IgnoredUpdateVersion", Utf8ToWide(version));
 }
 
+bool Config::MicStreamEnabled() { return ReadDword(L"MicStreamEnabled").value_or(0) != 0; }
+bool Config::SetMicStreamEnabled(bool enabled) { return WriteDword(L"MicStreamEnabled", enabled ? 1 : 0); }
+
+int Config::MicStreamGainPercent()
+{
+    DWORD val = ReadDword(L"MicStreamGainPercent").value_or(100);
+    if (val < 25) return 25;
+    if (val > 400) return 400;
+    return static_cast<int>(val);
+}
+
+bool Config::SetMicStreamGainPercent(int percent)
+{
+    int clamped = percent < 25 ? 25 : (percent > 400 ? 400 : percent);
+    return WriteDword(L"MicStreamGainPercent", static_cast<DWORD>(clamped));
+}
+
+std::wstring Config::MicStreamDevice()
+{
+    return ReadString(L"MicStreamDevice").value_or(L"CABLE Input");
+}
+
+bool Config::SetMicStreamDevice(std::wstring const& deviceName)
+{
+    if (deviceName.empty()) return WriteString(L"MicStreamDevice", std::nullopt);
+    return WriteString(L"MicStreamDevice", deviceName);
+}
+
 std::optional<std::wstring> Config::Normalize(std::wstring const& raw)
 {
     auto address = Util::Trim(raw);

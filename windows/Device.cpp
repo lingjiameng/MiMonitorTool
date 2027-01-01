@@ -927,6 +927,7 @@ bool Device::InstallCompanionApp(
     Adb::ShellOn(adbAddress, std::wstring(L"pm grant ") + kPkg + L" android.permission.BLUETOOTH_CONNECT");
     Adb::ShellOn(adbAddress, std::wstring(L"pm grant ") + kPkg + L" android.permission.BLUETOOTH_SCAN");
     Adb::ShellOn(adbAddress, std::wstring(L"pm grant ") + kPkg + L" android.permission.POST_NOTIFICATIONS");
+    Adb::ShellOn(adbAddress, std::wstring(L"pm grant ") + kPkg + L" android.permission.RECORD_AUDIO");
     Adb::ShellOn(adbAddress, std::wstring(L"cmd deviceidle whitelist +") + kPkg);
 
     auto enabled = Adb::ShellOn(adbAddress, L"settings get secure enabled_accessibility_services").value_or(L"");

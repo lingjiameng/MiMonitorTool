@@ -83,7 +83,7 @@
       <SubSystem>Windows</SubSystem>
       <DelayLoadDLLs>dbghelp.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>windowsapp.lib;gdi32.lib;gdiplus.lib;dwmapi.lib;dxgi.lib;ws2_32.lib;iphlpapi.lib;winhttp.lib;shell32.lib;shlwapi.lib;advapi32.lib;user32.lib;comctl32.lib;wbemuuid.lib;ole32.lib;oleaut32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>windowsapp.lib;gdi32.lib;gdiplus.lib;dwmapi.lib;dxgi.lib;ws2_32.lib;winmm.lib;iphlpapi.lib;winhttp.lib;shell32.lib;shlwapi.lib;advapi32.lib;user32.lib;comctl32.lib;wbemuuid.lib;ole32.lib;oleaut32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <Manifest>
       <AdditionalManifestFiles>app.manifest</AdditionalManifestFiles>
@@ -120,6 +120,7 @@
     <ClInclude Include="AppState.h" />
     <ClInclude Include="BleClient.h" />
     <ClInclude Include="LanClient.h" />
+    <ClInclude Include="MicClient.h" />
     <ClInclude Include="BleProtocolCore.h" />
     <ClInclude Include="Config.h" />
     <ClInclude Include="Crash.h" />
@@ -162,6 +163,7 @@
     <ClCompile Include="Adb.cpp" />
     <ClCompile Include="BleClient.cpp" />
     <ClCompile Include="LanClient.cpp" />
+    <ClCompile Include="MicClient.cpp" />
     <ClCompile Include="BleProtocolCore.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="PresetEngine.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="UpdateCore.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>

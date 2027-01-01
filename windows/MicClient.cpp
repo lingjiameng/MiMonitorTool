@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstring>
 #include <cwctype>
@@ -103,13 +104,23 @@ namespace
         return prefix;
     }
 
+    // 对 16-bit PCM 执行增益放大并施加软拐点限幅，避免高增益（+24~+36 dB）时出现硬削波爆音。
     void ApplyGain16(uint8_t* buf, size_t len, float gain)
     {
         if (gain == 1.0f) return;
+        constexpr float kKnee = 0.85f;
+        constexpr float kHeadroom = 0.13f;
         for (size_t i = 0; i + 1 < len; i += 2)
         {
             int16_t sample = static_cast<int16_t>(static_cast<uint16_t>(buf[i]) | (static_cast<uint16_t>(buf[i + 1]) << 8));
-            int32_t scaled = static_cast<int32_t>(static_cast<float>(sample) * gain);
+            float norm = (static_cast<float>(sample) / 32768.0f) * gain;
+            float absVal = std::fabs(norm);
+            if (absVal > kKnee)
+            {
+                float limited = kKnee + kHeadroom * std::tanh((absVal - kKnee) / kHeadroom);
+                norm = norm < 0.0f ? -limited : limited;
+            }
+            int32_t scaled = static_cast<int32_t>(std::lround(norm * 32767.0f));
             if (scaled > 32767) scaled = 32767;
             else if (scaled < -32768) scaled = -32768;
             buf[i] = static_cast<uint8_t>(scaled & 0xFF);
@@ -296,12 +307,23 @@ namespace Mic
                 return d;
             }
         }
-        // Fallback: look for generic VB-Audio Virtual Cable playback endpoint
+        // Fallback 1: look for standalone VB-CABLE playback endpoint
         if (needle != L"cable input")
         {
             for (auto const& d : devices)
             {
                 if (ToLower(d.name).find(L"cable input") != std::wstring::npos)
+                {
+                    return d;
+                }
+            }
+        }
+        // Fallback 2: look for VB-Audio VoiceMeeter Input if standalone VB-CABLE is not installed
+        if (needle != L"voicemeeter input")
+        {
+            for (auto const& d : devices)
+            {
+                if (ToLower(d.name).find(L"voicemeeter input") != std::wstring::npos)
                 {
                     return d;
                 }
@@ -392,7 +414,7 @@ namespace Mic
                 return;
             }
 
-            Log::Write(L"MicClient started for " + hp);
+            Log::Line(L"MicClient started for " + hp);
             while (!stopRequested.load())
             {
                 auto cable = FindVirtualCable(devName);
@@ -432,7 +454,7 @@ namespace Mic
                     SleepInterruptible(retryPauseMs);
                 }
             }
-            Log::Write(L"MicClient stopped");
+            Log::Line(L"MicClient stopped");
         }
 
         int PumpSession(SOCKET s, std::string const& tokenUtf8, OutputDevice const& cable)
@@ -554,7 +576,7 @@ namespace Mic
         float gain,
         std::wstring const& deviceName)
     {
-        float clampedGain = std::clamp(gain, 0.25f, 4.0f);
+        float clampedGain = std::clamp(gain, 0.25f, 64.0f);
         m_impl->gain.store(clampedGain, std::memory_order_relaxed);
 
         if (!enabled)
@@ -585,7 +607,7 @@ namespace Mic
 
     void Client::SetGain(float gain)
     {
-        m_impl->gain.store(std::clamp(gain, 0.25f, 4.0f), std::memory_order_relaxed);
+        m_impl->gain.store(std::clamp(gain, 0.25f, 64.0f), std::memory_order_relaxed);
     }
 
     void Client::Stop()

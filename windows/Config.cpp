@@ -244,15 +244,15 @@ bool Config::SetMicStreamEnabled(bool enabled) { return WriteDword(L"MicStreamEn
 
 int Config::MicStreamGainPercent()
 {
-    DWORD val = ReadDword(L"MicStreamGainPercent").value_or(100);
+    DWORD val = ReadDword(L"MicStreamGainPercent").value_or(1600);
     if (val < 25) return 25;
-    if (val > 400) return 400;
+    if (val > 6400) return 6400;
     return static_cast<int>(val);
 }
 
 bool Config::SetMicStreamGainPercent(int percent)
 {
-    int clamped = percent < 25 ? 25 : (percent > 400 ? 400 : percent);
+    int clamped = percent < 25 ? 25 : (percent > 6400 ? 6400 : percent);
     return WriteDword(L"MicStreamGainPercent", static_cast<DWORD>(clamped));
 }
 
@@ -265,6 +265,16 @@ bool Config::SetMicStreamDevice(std::wstring const& deviceName)
 {
     if (deviceName.empty()) return WriteString(L"MicStreamDevice", std::nullopt);
     return WriteString(L"MicStreamDevice", deviceName);
+}
+
+bool Config::MicStreamTallyLight()
+{
+    return ReadDword(L"MicStreamTallyLight").value_or(0) != 0;
+}
+
+bool Config::SetMicStreamTallyLight(bool enabled)
+{
+    return WriteDword(L"MicStreamTallyLight", enabled ? 1 : 0);
 }
 
 std::optional<std::wstring> Config::Normalize(std::wstring const& raw)

@@ -27,7 +27,9 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
+import android.media.AudioManager;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
 import android.os.Handler;
@@ -337,9 +339,12 @@ public final class BleControlService extends Service {
             throw new IOException("AudioRecord.getMinBufferSize failed: " + minBuf);
         }
         int bufSize = Math.max(minBuf, rate / 5 * 2);
+        AudioDeviceInfo builtInMic = findBuiltInMicDevice();
+        // 严禁回退到 VOICE_RECOGNITION：在 Redmi G Pro 32U 上会被系统路由到蓝牙遥控器 RC In 导致无声。
         int[] sources = {
                 MediaRecorder.AudioSource.MIC,
-                MediaRecorder.AudioSource.VOICE_RECOGNITION
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                MediaRecorder.AudioSource.UNPROCESSED
         };
         AudioRecord rec = null;
         for (int src : sources) {
@@ -347,8 +352,15 @@ public final class BleControlService extends Service {
             try {
                 candidate = new AudioRecord(src, rate, channelConfig, encoding, bufSize);
                 if (candidate.getState() == AudioRecord.STATE_INITIALIZED) {
+                    if (builtInMic != null) {
+                        candidate.setPreferredDevice(builtInMic);
+                    }
                     candidate.startRecording();
                     if (candidate.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) {
+                        AudioDeviceInfo routed = candidate.getRoutedDevice();
+                        Log.i(TAG, "Mic capture started: source=" + src
+                                + " preferred=" + (builtInMic != null ? builtInMic.getProductName() : "none")
+                                + " routed=" + (routed != null ? (routed.getProductName() + " type=" + routed.getType()) : "unknown"));
                         rec = candidate;
                         break;
                     }
@@ -403,6 +415,23 @@ public final class BleControlService extends Service {
                 } catch (RuntimeException ignored) {}
             }
         };
+    }
+
+    private AudioDeviceInfo findBuiltInMicDevice() {
+        AudioManager am = getSystemService(AudioManager.class);
+        if (am == null) return null;
+        AudioDeviceInfo fallback = null;
+        for (AudioDeviceInfo dev : am.getDevices(AudioManager.GET_DEVICES_INPUTS)) {
+            if (dev.getType() == AudioDeviceInfo.TYPE_BUILTIN_MIC) {
+                if ("bottom".equalsIgnoreCase(dev.getAddress())) {
+                    return dev;
+                }
+                if (fallback == null) {
+                    fallback = dev;
+                }
+            }
+        }
+        return fallback;
     }
 
     private void checkHealth(boolean probeAdvertising) {

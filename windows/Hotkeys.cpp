@@ -7,6 +7,7 @@ namespace
 {
     constexpr int kBaseHotkeyId = 4100;
     constexpr int kCyclePresetHotkeyId = 4099;
+    constexpr int kToggleMicHotkeyId = 4098;
 }
 
 void HotkeyManager::UnregisterAll()
@@ -30,6 +31,12 @@ void HotkeyManager::SyncFromPresets(std::vector<GPro::PresetGroup> const& preset
     if (RegisterHotKey(m_hwnd, kCyclePresetHotkeyId, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'P'))
     {
         m_idToAction[kCyclePresetHotkeyId] = "__cycle__";
+    }
+
+    // 内置显示器麦克风一键开关快捷键：Ctrl+Alt+M
+    if (RegisterHotKey(m_hwnd, kToggleMicHotkeyId, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'M'))
+    {
+        m_idToAction[kToggleMicHotkeyId] = "__toggle_mic__";
     }
 
     int nextId = kBaseHotkeyId;

@@ -94,6 +94,9 @@ public:
     void CheckForUpdates(bool manual);
     void IgnoreAvailableUpdate();
 
+    // 独立局域网显示器麦克风快捷开关
+    void ToggleMicStream();
+
 private:
     void Post(std::function<void()> callback);
     void Notify();
@@ -220,7 +223,17 @@ private:
     std::wstring m_updateMessage;
 
     void SyncMicClient();
+    void UpdateMicTallyLight(bool active);
+    struct SavedScreenLight
+    {
+        int mode{ 4 };
+        int brightness{ 9 };
+        int temp{ 1 };
+        int color{ 0 };
+    };
     std::unique_ptr<Mic::Client> m_micClient;
     std::wstring m_micStatus{ L"已关闭" };
     bool m_micStreaming{ false };
+    bool m_micTallyActive{ false };
+    std::optional<SavedScreenLight> m_micTallySavedLight;
 };

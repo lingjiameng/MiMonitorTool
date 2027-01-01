@@ -60,6 +60,7 @@ private:
     void ChangeMode();
     void SaveConnection(bool close = true);
     void SyncSystemSwitches();
+    void RefreshMicOutputDevices();
     void PrefillTvAdbAddress();
     std::optional<std::wstring> ResolveTvAdbAddress();
     void SetTvBusy(bool busy);
@@ -277,8 +278,11 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_tvMicSwitch{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Slider m_tvMicGainSlider{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_tvMicGainText{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_tvMicDeviceCombo{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_tvMicTallySwitch{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_tvMicStatusText{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_tvMicCableText{ nullptr };
+    std::vector<std::wstring> m_tvMicDeviceNames;
     bool m_syncingMic{ false };
     bool m_tvBusy{ false };
     bool m_tvPendingEnable4k{ false };

@@ -10,6 +10,7 @@
 
 #include "BleClient.h"
 #include "LanClient.h"
+#include "MicClient.h"
 #include "PresetEngine.h"
 #include "TrayProtocol.h"
 #include "UpdateCore.h"
@@ -199,4 +200,9 @@ private:
     std::string m_latestVersion;
     std::wstring m_updateUrl;
     std::wstring m_updateMessage;
+
+    void SyncMicClient();
+    std::unique_ptr<Mic::Client> m_micClient;
+    std::wstring m_micStatus{ L"已关闭" };
+    bool m_micStreaming{ false };
 };

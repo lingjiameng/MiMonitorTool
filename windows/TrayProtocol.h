@@ -121,5 +121,9 @@ namespace TrayProtocol
         wchar_t latestVersion[32]{};
         wchar_t updateUrl[256]{};
         wchar_t updateMessage[128]{};
+
+        // Independent microphone streaming state
+        bool micStreaming{ false };
+        wchar_t micStatus[128]{};
     };
 }

@@ -43,9 +43,11 @@ public final class MainActivity extends Activity {
     private static final String LAN_ENABLED_KEY = "lan_enabled";
     private static final String BLE_ENABLED_KEY = "ble_enabled";
     private static final String WEBUI_ENABLED_KEY = "webui_enabled";
+    private static final String MIC_ENABLED_KEY = "mic_enabled";
     private static final String TOKEN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private static final int RANDOM_TOKEN_LEN = 10;
     private static final int REQUEST_PERMISSIONS = 1001;
+    private static final int REQUEST_MIC_PERMISSION = 1002;
     private static final String[] RUNTIME_PERMISSIONS = {
             Manifest.permission.BLUETOOTH_ADVERTISE,
             Manifest.permission.BLUETOOTH_CONNECT,
@@ -67,6 +69,7 @@ public final class MainActivity extends Activity {
     private Button bleToggleButton;
     private Button webToggleButton;
     private Button refreshQrButton;
+    private Button micToggleButton;
     private boolean promptedPermissions;
     private boolean initialFocusSet;
     private float density = 1f;
@@ -301,6 +304,17 @@ public final class MainActivity extends Activity {
         webRow.addView(webToggleButton);
         webRow.addView(refreshQrButton);
         rightCol.addView(webRow);
+
+        micToggleButton = makeRemoteButton("麦克风推流：已关闭", dp(10), false, v -> {
+            boolean next = !isMicEnabled(this);
+            setMicEnabled(this, next);
+            if (next && !BleControlService.hasRecordAudioPermission(this)) {
+                requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQUEST_MIC_PERMISSION);
+            }
+            BleControlService.requestCheck(this);
+            refreshUi();
+        });
+        rightCol.addView(micToggleButton);
 
         // 2-column row: Reset token | Restart/Check service
         LinearLayout quickRow = makeButtonRow(dp(10));
@@ -566,8 +580,10 @@ public final class MainActivity extends Activity {
 
     private void refreshUi() {
         boolean btReady = BleControlService.hasBluetoothPermissions(this);
+        boolean micReady = BleControlService.hasRecordAudioPermission(this);
         boolean lanOn = isLanEnabled(this);
         boolean webOn = isWebUiEnabled(this);
+        boolean micOn = isMicEnabled(this);
         boolean bleOn = isBleEnabled(this);
         boolean accEnabled = isAccessibilityEnabled();
         boolean batteryExempt = isBatteryOptimizationIgnored();
@@ -576,6 +592,9 @@ public final class MainActivity extends Activity {
         lanToggleButton.setText(lanOn ? "局域网控制\n● 已开启" : "局域网控制\n○ 已关闭");
         bleToggleButton.setText(bleOn ? "蓝牙控制\n● 已开启" : "蓝牙控制\n○ 已关闭");
         webToggleButton.setText(webOn ? "手机网页控制\n● 已开启" : "手机网页控制\n○ 已关闭");
+        micToggleButton.setText(micOn
+                ? (micReady ? "麦克风推流：● 已开启（复用 27892）" : "麦克风推流：● 已开启（缺少录音权限）")
+                : "麦克风推流：○ 已关闭");
         refreshQrButton.setEnabled(webOn);
         refreshQrButton.setAlpha(webOn ? 1.0f : 0.45f);
 
@@ -608,7 +627,7 @@ public final class MainActivity extends Activity {
         }
 
         // Header badge
-        boolean anyRunning = lanOn || webOn || (bleOn && btReady);
+        boolean anyRunning = lanOn || webOn || micOn || (bleOn && btReady);
         GradientDrawable badgeBg = new GradientDrawable();
         badgeBg.setCornerRadius(dp(99));
         badgeBg.setColor(Color.parseColor(anyRunning ? "#123524" : "#372125"));
@@ -620,6 +639,7 @@ public final class MainActivity extends Activity {
             List<String> parts = new ArrayList<>();
             if (lanOn) parts.add("局域网");
             if (webOn) parts.add("网页");
+            if (micOn) parts.add("麦克风");
             if (bleOn && btReady) parts.add("蓝牙");
             headerBadge.setText("● " + String.join(" + ", parts) + "运行中");
         }
@@ -627,6 +647,9 @@ public final class MainActivity extends Activity {
         StringBuilder sb = new StringBuilder();
         sb.append("桌面局域网：").append(BleControlService.lanStatus).append('\n');
         sb.append("手机网页端：").append(BleControlService.webUiStatus).append('\n');
+        sb.append("麦克风推流：").append(BleControlService.micStatus);
+        if (micOn && !micReady) sb.append("（缺少录音权限）");
+        sb.append('\n');
         sb.append("蓝牙服务：").append(BleControlService.status).append('\n');
         sb.append("蓝牙权限：").append(btReady ? "已授权" : "未授权（仅影响蓝牙）").append('\n');
         sb.append("无障碍保活：").append(accEnabled ? "已开启" : "未开启（建议开启）").append('\n');
@@ -723,6 +746,14 @@ public final class MainActivity extends Activity {
         preferences(context).edit().putBoolean(WEBUI_ENABLED_KEY, enabled).commit();
     }
 
+    static boolean isMicEnabled(Context context) {
+        return preferences(context).getBoolean(MIC_ENABLED_KEY, false);
+    }
+
+    static void setMicEnabled(Context context, boolean enabled) {
+        preferences(context).edit().putBoolean(MIC_ENABLED_KEY, enabled).commit();
+    }
+
     private static SharedPreferences preferences(Context context) {
         return context.createDeviceProtectedStorageContext()
                 .getSharedPreferences("ble_control", Context.MODE_PRIVATE);
@@ -745,6 +776,9 @@ public final class MainActivity extends Activity {
             }
             if (intent.hasExtra("webui_enabled")) {
                 setWebUiEnabled(context, intent.getBooleanExtra("webui_enabled", true));
+            }
+            if (intent.hasExtra("mic_enabled")) {
+                setMicEnabled(context, intent.getBooleanExtra("mic_enabled", false));
             }
             BleControlService.pairingCodes.invalidate();
             BleControlService.requestCheck(context);

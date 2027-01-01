@@ -267,6 +267,12 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_tvApkHintText{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Button m_tvInstallApkBtn{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_tvApkStatusText{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_tvMicSwitch{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Slider m_tvMicGainSlider{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_tvMicGainText{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_tvMicStatusText{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_tvMicCableText{ nullptr };
+    bool m_syncingMic{ false };
     bool m_tvBusy{ false };
     bool m_tvPendingEnable4k{ false };
 };

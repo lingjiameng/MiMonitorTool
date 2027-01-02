@@ -2083,7 +2083,7 @@ StackPanel SettingsWindow::BuildTvTab()
     micHeader.Children().Append(micTitle);
 
     TextBlock micTag;
-    micTag.Text(L"复用 27892 · 独立模块");
+    micTag.Text(L"独立模块");
     micTag.FontSize(12);
     micTag.Foreground(secondaryBrush);
     micTag.VerticalAlignment(VerticalAlignment::Center);
@@ -2161,7 +2161,14 @@ StackPanel SettingsWindow::BuildTvTab()
     m_tvMicTakeoverBtn.Visibility(Visibility::Collapsed);
     m_tvMicTakeoverBtn.VerticalAlignment(VerticalAlignment::Center);
     m_tvMicTakeoverBtn.Click([this](auto const&, auto const&) {
-        if (OnForceTakeoverMic) OnForceTakeoverMic();
+        if (m_micActionIsRetry)
+        {
+            if (OnRetryMic) OnRetryMic();
+        }
+        else
+        {
+            if (OnForceTakeoverMic) OnForceTakeoverMic();
+        }
     });
     Grid::SetColumn(m_tvMicTakeoverBtn, 1);
     micStatusActionRow.Children().Append(m_tvMicTakeoverBtn);
@@ -2177,14 +2184,14 @@ StackPanel SettingsWindow::BuildTvTab()
     micStatusActionRow.Children().Append(m_tvMicMuteBtn);
     m_tvMicDetailsPanel.Children().Append(micStatusActionRow);
 
-    // Row 2: Software gain (0..+36 dB) + 3-second calibration button
+    // Row 2: Software gain (0..+48 dB) + 3-second calibration button
     auto gainPctToDb = [](int pct) -> int {
-        double clamped = std::clamp(static_cast<double>(pct), 100.0, 6400.0);
-        return std::clamp(static_cast<int>(std::lround(20.0 * std::log10(clamped / 100.0))), 0, 36);
+        double clamped = std::clamp(static_cast<double>(pct), 100.0, 25119.0);
+        return std::clamp(static_cast<int>(std::lround(20.0 * std::log10(clamped / 100.0))), 0, 48);
     };
     auto gainDbToPct = [](int db) -> int {
-        int c = std::clamp(db, 0, 36);
-        return std::clamp(static_cast<int>(std::lround(100.0 * std::pow(10.0, c / 20.0))), 100, 6400);
+        int c = std::clamp(db, 0, 48);
+        return std::clamp(static_cast<int>(std::lround(100.0 * std::pow(10.0, c / 20.0))), 100, 25119);
     };
     auto formatGainDb = [](int db) -> std::wstring {
         wchar_t buf[32]{};
@@ -2209,12 +2216,14 @@ StackPanel SettingsWindow::BuildTvTab()
     int initDb = gainPctToDb(Config::MicStreamGainPercent());
     m_tvMicGainSlider = Slider();
     m_tvMicGainSlider.Minimum(0);
-    m_tvMicGainSlider.Maximum(36);
+    m_tvMicGainSlider.Maximum(48);
     m_tvMicGainSlider.StepFrequency(1);
     m_tvMicGainSlider.Value(initDb);
     m_tvMicGainSlider.VerticalAlignment(VerticalAlignment::Center);
+    ToolTipService::SetToolTip(m_tvMicGainSlider,
+        box_value(L"已内置软限幅防爆音；增益过高会同步放大环境底噪，建议优先使用「3 秒校准」"));
     m_tvMicGainSlider.ValueChanged([this, gainDbToPct, formatGainDb](auto const&, RangeBaseValueChangedEventArgs const& e) {
-        int db = std::clamp(static_cast<int>(std::lround(e.NewValue())), 0, 36);
+        int db = std::clamp(static_cast<int>(std::lround(e.NewValue())), 0, 48);
         if (m_tvMicGainText) m_tvMicGainText.Text(hstring(formatGainDb(db)));
         if (m_syncingMic) return;
         Config::SetMicStreamGainPercent(gainDbToPct(db));
@@ -2357,7 +2366,7 @@ StackPanel SettingsWindow::BuildTvTab()
     micShortcutRow.Children().Append(m_tvMicPinQuickCheck);
     m_tvMicDetailsPanel.Children().Append(micShortcutRow);
 
-    // Row 5: Virtual cable status & privacy note
+    // Row 5: Virtual cable status & soft-limiter / privacy note
     m_tvMicCableText = TextBlock();
     m_tvMicCableText.FontSize(12);
     m_tvMicCableText.TextWrapping(TextWrapping::Wrap);
@@ -2365,7 +2374,7 @@ StackPanel SettingsWindow::BuildTvTab()
     m_tvMicDetailsPanel.Children().Append(m_tvMicCableText);
 
     TextBlock micNote;
-    micNote.Text(L"安装 VB-CABLE 后请在语音软件麦克风选择「CABLE Output」；建议仅在可信家庭局域网使用。");
+    micNote.Text(L"已内置软限幅防爆音（增益过高会放大底噪，建议先用 3 秒校准）；安装 VB-CABLE 后在语音软件选择「CABLE Output」，建议仅在可信局域网使用。");
     micNote.FontSize(11);
     micNote.TextWrapping(TextWrapping::Wrap);
     micNote.Foreground(secondaryBrush);
@@ -2942,7 +2951,23 @@ void SettingsWindow::ApplyState(
     }
     if (m_tvMicTakeoverBtn)
     {
-        m_tvMicTakeoverBtn.Visibility(state.micBusy ? Visibility::Visible : Visibility::Collapsed);
+        if (state.micBusy)
+        {
+            m_micActionIsRetry = false;
+            m_tvMicTakeoverBtn.Content(box_value(L"接管麦克风"));
+            m_tvMicTakeoverBtn.Visibility(Visibility::Visible);
+        }
+        else if (state.micRetryPaused)
+        {
+            m_micActionIsRetry = true;
+            m_tvMicTakeoverBtn.Content(box_value(L"重试"));
+            m_tvMicTakeoverBtn.Visibility(Visibility::Visible);
+        }
+        else
+        {
+            m_micActionIsRetry = false;
+            m_tvMicTakeoverBtn.Visibility(Visibility::Collapsed);
+        }
     }
     if (m_tvMicCalibBtn)
     {
@@ -2965,7 +2990,7 @@ void SettingsWindow::ApplyState(
     if (m_tvMicGainSlider && !state.micCalibrating)
     {
         int gainPct = Config::MicStreamGainPercent();
-        int gainDb = std::clamp(static_cast<int>(std::lround(20.0 * std::log10(std::clamp(static_cast<double>(gainPct), 100.0, 6400.0) / 100.0))), 0, 36);
+        int gainDb = std::clamp(static_cast<int>(std::lround(20.0 * std::log10(std::clamp(static_cast<double>(gainPct), 100.0, 25119.0) / 100.0))), 0, 48);
         if (static_cast<int>(std::lround(m_tvMicGainSlider.Value())) != gainDb)
         {
             bool prevSync = m_syncingMic;
@@ -3789,7 +3814,7 @@ void SettingsWindow::SyncSystemSwitches()
     if (m_tvMicSwitch) m_tvMicSwitch.IsOn(micOn);
     if (m_tvMicDetailsPanel) m_tvMicDetailsPanel.Visibility(micOn ? Visibility::Visible : Visibility::Collapsed);
     int gainPct = Config::MicStreamGainPercent();
-    int gainDb = std::clamp(static_cast<int>(std::lround(20.0 * std::log10(std::clamp(static_cast<double>(gainPct), 100.0, 6400.0) / 100.0))), 0, 36);
+    int gainDb = std::clamp(static_cast<int>(std::lround(20.0 * std::log10(std::clamp(static_cast<double>(gainPct), 100.0, 25119.0) / 100.0))), 0, 48);
     if (m_tvMicGainSlider) m_tvMicGainSlider.Value(gainDb);
     if (m_tvMicGainText) m_tvMicGainText.Text(hstring(L"+" + std::to_wstring(gainDb) + L" dB"));
     if (m_tvMicPinQuickCheck) m_tvMicPinQuickCheck.IsChecked(Config::MicStreamPinQuick());

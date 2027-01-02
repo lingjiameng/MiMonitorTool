@@ -21,6 +21,7 @@ namespace Mic
         std::wstring text{ L"已关闭" };
         bool streaming{ false };
         bool busy{ false };
+        bool retryPaused{ false };
     };
 
     struct CalibrationResult
@@ -63,6 +64,7 @@ namespace Mic
         void SetGain(float gain);
         void SetMuted(bool muted);
         void ForceTakeover();
+        void Retry();
         void StartCalibration();
         void Stop();
 

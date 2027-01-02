@@ -466,6 +466,7 @@ namespace Mic
         std::atomic<float> gain{ 1.0f };
         std::atomic<bool> muted{ false };
         std::atomic<bool> forceNext{ false };
+        std::atomic<bool> retryNow{ false };
         std::atomic<bool> pauseReconnect{ false };
 
         // 3-second local gain calibration state (raw PCM before gain)
@@ -483,13 +484,16 @@ namespace Mic
         SOCKET activeSocket{ INVALID_SOCKET };
         StatusInfo status{};
 
-        void SetStatus(std::wstring const& text, bool isStreaming, bool isBusy = false)
+        void SetStatus(std::wstring const& text, bool isStreaming, bool isBusy = false, bool isRetryPaused = false)
         {
             StatusCallback cb;
-            StatusInfo next{ text, isStreaming, isBusy };
+            StatusInfo next{ text, isStreaming, isBusy, isRetryPaused };
             {
                 std::lock_guard lock(mutex);
-                if (status.text == next.text && status.streaming == next.streaming && status.busy == next.busy)
+                if (status.text == next.text
+                    && status.streaming == next.streaming
+                    && status.busy == next.busy
+                    && status.retryPaused == next.retryPaused)
                     return;
                 status = next;
                 cb = onStatus;
@@ -529,7 +533,7 @@ namespace Mic
         {
             std::unique_lock lock(mutex);
             cv.wait_for(lock, std::chrono::milliseconds(ms), [this] {
-                return stopRequested.load() || forceNext.load();
+                return stopRequested.load() || forceNext.load() || retryNow.load();
             });
         }
 
@@ -537,7 +541,7 @@ namespace Mic
         {
             std::unique_lock lock(mutex);
             cv.wait(lock, [this] {
-                return stopRequested.load() || !pauseReconnect.load() || forceNext.load();
+                return stopRequested.load() || !pauseReconnect.load() || forceNext.load() || retryNow.load();
             });
         }
 
@@ -545,6 +549,7 @@ namespace Mic
         {
             stopRequested.store(true);
             pauseReconnect.store(false);
+            retryNow.store(false);
             calibrating.store(false);
             CloseActiveSocket();
             cv.notify_all();
@@ -573,30 +578,66 @@ namespace Mic
             std::string hostNameUtf8 = LocalHostNameUtf8();
 
             Log::Line(L"MicClient started for " + hp);
+            // Backoff schedule totaling 180s (3 min) before pausing auto-reconnect.
+            constexpr int kRetryDelaysMs[] = { 3000, 5000, 10000, 15000, 20000, 30000, 30000, 30000, 37000 };
+            constexpr int kMaxAutoRetries = static_cast<int>(std::size(kRetryDelaysMs));
+            bool showConnecting = true;
+            int failCount = 0;
+
+            auto backoffOrPause = [&]() {
+                if (stopRequested.load() || pauseReconnect.load() || forceNext.load() || retryNow.load()) return;
+                if (failCount < kMaxAutoRetries)
+                {
+                    SleepInterruptible(kRetryDelaysMs[failCount++]);
+                }
+                else
+                {
+                    std::wstring curText;
+                    {
+                        std::lock_guard lock(mutex);
+                        curText = status.text;
+                    }
+                    pauseReconnect.store(true);
+                    SetStatus(curText + L"（已暂停自动重试）", false, false, true);
+                }
+            };
+
             while (!stopRequested.load())
             {
-                if (pauseReconnect.load() && !forceNext.load())
+                if (pauseReconnect.load() && !forceNext.load() && !retryNow.load())
                 {
                     WaitWhilePausedReconnect();
                     if (stopRequested.load()) break;
+                }
+
+                if (retryNow.exchange(false) || forceNext.load())
+                {
+                    failCount = 0;
+                    showConnecting = true;
+                    pauseReconnect.store(false);
                 }
 
                 auto cable = FindVirtualCable(devName);
                 if (!cable)
                 {
                     SetStatus(L"未检测到虚拟声卡（请安装并启用 VB-CABLE）", false);
-                    SleepInterruptible(4000);
+                    showConnecting = true;
+                    backoffOrPause();
                     continue;
                 }
 
-                SetStatus(L"正在连接显示器麦克风...", false);
+                if (showConnecting)
+                {
+                    SetStatus(L"正在连接显示器麦克风...", false);
+                    showConnecting = false;
+                }
                 SOCKET s = ConnectWithTimeout(host, port, 3000, stopRequested);
                 if (s == INVALID_SOCKET)
                 {
                     if (!stopRequested.load())
                     {
-                        SetStatus(L"无法连接显示器 " + hp + L"，正在重试...", false);
-                        SleepInterruptible(2500);
+                        SetStatus(L"无法连接显示器 " + hp, false);
+                        backoffOrPause();
                     }
                     continue;
                 }
@@ -613,11 +654,17 @@ namespace Mic
 
                 bool doForce = forceNext.exchange(false);
                 pauseReconnect.store(false);
-                int retryPauseMs = PumpSession(s, tokenUtf8, clientIdUtf8, hostNameUtf8, doForce, *cable);
+                bool hadSession = false;
+                int retryPauseMs = PumpSession(s, tokenUtf8, clientIdUtf8, hostNameUtf8, doForce, *cable, hadSession);
+                if (hadSession)
+                {
+                    failCount = 0;
+                    showConnecting = true;
+                }
                 CloseActiveSocket();
                 if (!stopRequested.load() && retryPauseMs > 0 && !pauseReconnect.load())
                 {
-                    SleepInterruptible(retryPauseMs);
+                    backoffOrPause();
                 }
             }
             Log::Line(L"MicClient stopped");
@@ -629,7 +676,8 @@ namespace Mic
             std::string const& clientIdUtf8,
             std::string const& hostNameUtf8,
             bool force,
-            OutputDevice const& cable)
+            OutputDevice const& cable,
+            bool& hadSession)
         {
             std::string req = "MIC_STREAM " + tokenUtf8 + " " + clientIdUtf8 + " " + hostNameUtf8;
             if (force) req += " FORCE";
@@ -638,7 +686,7 @@ namespace Mic
                 std::lock_guard slock(sendMutex);
                 if (!SendAll(s, req.data(), req.size()))
                 {
-                    SetStatus(L"握手发送失败，正在重试...", false);
+                    SetStatus(L"握手发送失败", false);
                     return 2000;
                 }
             }
@@ -646,7 +694,7 @@ namespace Mic
             uint8_t tag[4]{};
             if (!RecvExact(s, tag, 4))
             {
-                SetStatus(L"显示器未响应麦克风握手，正在重试...", false);
+                SetStatus(L"显示器未响应麦克风握手", false);
                 return 2500;
             }
 
@@ -660,13 +708,15 @@ namespace Mic
                 }
                 if (errLine.find("GPMIC_UNAUTHORIZED") != std::string::npos)
                 {
-                    SetStatus(L"Token 校验失败，请检查配对 Token 是否一致", false);
-                    return 5000;
+                    pauseReconnect.store(true);
+                    SetStatus(L"Token 校验失败，请检查配对 Token 是否一致", false, false, true);
+                    return 0;
                 }
                 if (errLine.find("GPMIC_RATE_LIMITED") != std::string::npos)
                 {
-                    SetStatus(L"鉴权失败次数过多，等待冷却后重试...", false);
-                    return 5000;
+                    pauseReconnect.store(true);
+                    SetStatus(L"鉴权失败次数过多，请稍后手动重试", false, false, true);
+                    return 0;
                 }
                 if (errLine.find("GPMIC_UNAVAILABLE") != std::string::npos)
                 {
@@ -678,11 +728,12 @@ namespace Mic
                     std::string owner = errLine.size() > 11 ? errLine.substr(11) : "";
                     std::wstring ownerW = owner.empty() ? L"其他设备" : Config::Utf8ToWide(owner);
                     pauseReconnect.store(true);
-                    SetStatus(L"麦克风正被「" + ownerW + L"」占用", false, true);
+                    SetStatus(L"麦克风正被「" + ownerW + L"」占用", false, true, false);
                     return 0;
                 }
-                SetStatus(L"显示器不支持新版麦克风协议（请升级伴侣 App）", false);
-                return 5000;
+                pauseReconnect.store(true);
+                SetStatus(L"显示器不支持新版麦克风协议（请升级伴侣 App）", false, false, true);
+                return 0;
             }
 
             uint8_t fmt[6]{};
@@ -710,6 +761,7 @@ namespace Mic
                 SetStatus(L"无法打开虚拟声卡输出：" + cable.name, false);
                 return 4000;
             }
+            hadSession = true;
 
             // If user persisted muted state, immediately tell TV to release AudioRecord.
             bool lastSentMuted = muted.load();
@@ -795,7 +847,7 @@ namespace Mic
                         }
                         else
                         {
-                            int recDb = std::clamp(static_cast<int>(std::lround(-16.0 - rmsDb)), 0, 36);
+                            int recDb = std::clamp(static_cast<int>(std::lround(-16.0 - rmsDb)), 0, 48);
                             res.ok = true;
                             res.recommendedDb = recDb;
                             res.message = L"校准完成：已自动设为 +" + std::to_wstring(recDb) + L" dB";
@@ -854,7 +906,7 @@ namespace Mic
         bool muted,
         std::wstring const& deviceName)
     {
-        m_impl->gain.store(std::clamp(gain, 1.0f, 64.0f), std::memory_order_relaxed);
+        m_impl->gain.store(std::clamp(gain, 1.0f, 252.0f), std::memory_order_relaxed);
         bool prevMuted = m_impl->muted.exchange(muted);
 
         if (!enabled)
@@ -892,7 +944,7 @@ namespace Mic
 
     void Client::SetGain(float gain)
     {
-        m_impl->gain.store(std::clamp(gain, 1.0f, 64.0f), std::memory_order_relaxed);
+        m_impl->gain.store(std::clamp(gain, 1.0f, 252.0f), std::memory_order_relaxed);
     }
 
     void Client::SetMuted(bool muted)
@@ -912,6 +964,15 @@ namespace Mic
     {
         if (!m_impl->running) return;
         m_impl->forceNext.store(true);
+        m_impl->pauseReconnect.store(false);
+        m_impl->CloseActiveSocket();
+        m_impl->cv.notify_all();
+    }
+
+    void Client::Retry()
+    {
+        if (!m_impl->running) return;
+        m_impl->retryNow.store(true);
         m_impl->pauseReconnect.store(false);
         m_impl->CloseActiveSocket();
         m_impl->cv.notify_all();

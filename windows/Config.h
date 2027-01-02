@@ -55,7 +55,7 @@ namespace Config
     bool SetMicStreamEnabled(bool enabled);
     bool MicStreamMuted();
     bool SetMicStreamMuted(bool muted);
-    int MicStreamGainPercent(); // 100..6400 (0 dB .. +36 dB), default 1600 (+24 dB)
+    int MicStreamGainPercent(); // 100..25119 (0 dB .. +48 dB), default 1600 (+24 dB)
     bool SetMicStreamGainPercent(int percent);
     std::wstring MicStreamDevice();
     bool SetMicStreamDevice(std::wstring const& deviceName);

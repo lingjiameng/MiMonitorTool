@@ -249,13 +249,13 @@ int Config::MicStreamGainPercent()
 {
     DWORD val = ReadDword(L"MicStreamGainPercent").value_or(1600);
     if (val < 100) return 100;
-    if (val > 6400) return 6400;
+    if (val > 25119) return 25119;
     return static_cast<int>(val);
 }
 
 bool Config::SetMicStreamGainPercent(int percent)
 {
-    int clamped = percent < 100 ? 100 : (percent > 6400 ? 6400 : percent);
+    int clamped = percent < 100 ? 100 : (percent > 25119 ? 25119 : percent);
     return WriteDword(L"MicStreamGainPercent", static_cast<DWORD>(clamped));
 }
 

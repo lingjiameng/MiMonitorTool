@@ -50,6 +50,7 @@ namespace TrayProtocol
         ReloadSettings,
         ToggleMicMute,
         ForceTakeoverMic,
+        RetryMic,
         StartMicCalibration,
         CheckForUpdates,
         IgnoreUpdate,
@@ -130,6 +131,7 @@ namespace TrayProtocol
         bool micStreaming{ false };
         bool micMuted{ false };
         bool micBusy{ false };
+        bool micRetryPaused{ false };
         bool micPinQuick{ false };
         bool micCalibrating{ false };
         wchar_t micStatus[128]{};

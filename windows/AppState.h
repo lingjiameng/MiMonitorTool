@@ -97,6 +97,7 @@ public:
     // Independent LAN display microphone controls (L3 mute, takeover, 3s calibration)
     void ToggleMicMute();
     void ForceTakeoverMic();
+    void RetryMic();
     void StartMicCalibration();
 
 private:
@@ -230,5 +231,6 @@ private:
     std::wstring m_micCalibMessage;
     bool m_micStreaming{ false };
     bool m_micBusy{ false };
+    bool m_micRetryPaused{ false };
     bool m_micCalibrating{ false };
 };

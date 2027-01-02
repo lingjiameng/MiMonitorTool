@@ -214,6 +214,7 @@ void App::Show(View view)
             m_settings->OnCheckForUpdates = [this] { Request(UINT(Command::CheckForUpdates), 1); };
             m_settings->OnToggleMicMute = [this] { Request(UINT(Command::ToggleMicMute)); };
             m_settings->OnForceTakeoverMic = [this] { Request(UINT(Command::ForceTakeoverMic)); };
+            m_settings->OnRetryMic = [this] { Request(UINT(Command::RetryMic)); };
             m_settings->OnStartMicCalibration = [this] { Request(UINT(Command::StartMicCalibration)); };
         }
         m_settings->ApplyState(m_state, m_presetsJson, m_scanResultsJson);

@@ -49,6 +49,7 @@ public:
     std::function<void()> OnCheckForUpdates;
     std::function<void()> OnToggleMicMute;
     std::function<void()> OnForceTakeoverMic;
+    std::function<void()> OnRetryMic;
     std::function<void()> OnStartMicCalibration;
 
 private:
@@ -294,6 +295,7 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_tvMicCableText{ nullptr };
     std::vector<std::wstring> m_tvMicDeviceNames;
     bool m_syncingMic{ false };
+    bool m_micActionIsRetry{ false };
     bool m_tvBusy{ false };
     bool m_tvPendingEnable4k{ false };
     bool m_tvApkDragging{ false };

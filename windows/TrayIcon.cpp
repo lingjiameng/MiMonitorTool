@@ -113,11 +113,12 @@ void TrayIcon::Remove()
     if (m_window) { DestroyWindow(m_window); m_window = nullptr; }
 }
 
-void TrayIcon::SetVisualState(TrayVisualState state, std::wstring const& tooltip)
+void TrayIcon::SetVisualState(TrayVisualState state, std::wstring const& tooltip, TrayMicBadge micBadge)
 {
-    if (m_installed && m_state == state && m_tooltip == tooltip) return;
+    if (m_installed && m_state == state && m_tooltip == tooltip && m_micBadge == micBadge) return;
     m_state = state;
     m_tooltip = tooltip;
+    m_micBadge = micBadge;
     UpdateIcon();
 }
 
@@ -193,7 +194,7 @@ HICON TrayIcon::RenderIcon() const
         pen.SetLineJoin(Gdiplus::LineJoinRound);
         Gdiplus::SolidBrush brush(color);
 
-        if (m_state == TrayVisualState::Online || m_state == TrayVisualState::Offline)
+        if (m_state == TrayVisualState::Online || m_state == TrayVisualState::Offline || m_state == TrayVisualState::NotConfigured)
         {
             Gdiplus::GraphicsPath path;
             AddRoundedRect(path, Gdiplus::RectF(s * 0.14f, s * 0.18f, s * 0.72f, s * 0.48f), s * 0.07f);
@@ -212,7 +213,27 @@ HICON TrayIcon::RenderIcon() const
             format.SetAlignment(Gdiplus::StringAlignmentCenter);
             format.SetLineAlignment(Gdiplus::StringAlignmentCenter);
             Gdiplus::RectF textRect(0.0f, -s * 0.02f, s, s);
-            graphics.DrawString(m_state == TrayVisualState::AdbMissing ? L"!" : L"?", -1, &font, textRect, &format, &brush);
+            graphics.DrawString(L"!", -1, &font, textRect, &format, &brush);
+        }
+
+        if (m_micBadge != TrayMicBadge::None)
+        {
+            float const cx = s * 0.80f;
+            float const cy = s * 0.78f;
+            float const ringR = s * 0.195f;
+            float const dotR = s * 0.148f;
+
+            // Punch a transparent cutout ring so the dot stays crisp over any taskbar tint
+            graphics.SetCompositingMode(Gdiplus::CompositingModeSourceCopy);
+            Gdiplus::SolidBrush clearBrush(Gdiplus::Color(0, 0, 0, 0));
+            graphics.FillEllipse(&clearBrush, cx - ringR, cy - ringR, ringR * 2.0f, ringR * 2.0f);
+
+            graphics.SetCompositingMode(Gdiplus::CompositingModeSourceOver);
+            Gdiplus::Color dotColor = (m_micBadge == TrayMicBadge::Live)
+                ? Gdiplus::Color(255, 0x22, 0xC5, 0x5E)
+                : Gdiplus::Color(255, 0xEF, 0x44, 0x44);
+            Gdiplus::SolidBrush dotBrush(dotColor);
+            graphics.FillEllipse(&dotBrush, cx - dotR, cy - dotR, dotR * 2.0f, dotR * 2.0f);
         }
     }
 
@@ -282,6 +303,11 @@ void TrayIcon::ShowContextMenu()
 
     AppendMenuW(menu, MF_STRING, 1, L"打开控制面板");
     AppendMenuW(menu, MF_STRING, 2, L"刷新显示器状态");
+    if (m_micBadge != TrayMicBadge::None)
+    {
+        AppendMenuW(menu, MF_STRING, 7,
+            m_micBadge == TrayMicBadge::Live ? L"麦克风：静音" : L"麦克风：开麦");
+    }
 
     if (!m_presetEntries.empty())
     {

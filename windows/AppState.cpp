@@ -120,6 +120,7 @@ TrayProtocol::Snapshot AppState::Snapshot() const
     snap.micStreaming = m_micStreaming;
     snap.micMuted = Config::MicStreamMuted();
     snap.micBusy = m_micBusy;
+    snap.micRetryPaused = m_micRetryPaused;
     snap.micPinQuick = Config::MicStreamPinQuick();
     snap.micCalibrating = m_micCalibrating;
     wcsncpy_s(snap.micStatus, m_micStatus.c_str(), _TRUNCATE);
@@ -263,6 +264,7 @@ void AppState::SyncMicClient()
         m_micStatus = L"已关闭";
         m_micStreaming = false;
         m_micBusy = false;
+        m_micRetryPaused = false;
         m_micCalibrating = false;
         m_micCalibMessage.clear();
         return;
@@ -281,6 +283,7 @@ void AppState::SyncMicClient()
                             s->m_micStatus = info.text;
                             s->m_micStreaming = info.streaming;
                             s->m_micBusy = info.busy;
+                            s->m_micRetryPaused = info.retryPaused;
                             s->Notify();
                         }
                     });
@@ -344,8 +347,19 @@ void AppState::ForceTakeoverMic()
 {
     if (!Config::MicStreamEnabled() || !m_micClient) return;
     m_micBusy = false;
+    m_micRetryPaused = false;
     m_micStatus = L"正在接管显示器麦克风...";
     m_micClient->ForceTakeover();
+    Notify();
+}
+
+void AppState::RetryMic()
+{
+    if (!Config::MicStreamEnabled() || !m_micClient) return;
+    m_micBusy = false;
+    m_micRetryPaused = false;
+    m_micStatus = L"正在连接显示器麦克风...";
+    m_micClient->Retry();
     Notify();
 }
 

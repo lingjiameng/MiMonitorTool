@@ -75,6 +75,7 @@ namespace
                     case 3: Show(View::Settings); break;
                     case 5: Show(View::SettingsPresets); break;
                     case 6: Show(View::Remote); break;
+                    case 7: state->ToggleMicMute(); break;
                     case 4: PostQuitMessage(0); break;
                     }
                 },
@@ -356,6 +357,7 @@ namespace
                 break;
             case Command::ToggleMicMute: state->ToggleMicMute(); break;
             case Command::ForceTakeoverMic: state->ForceTakeoverMic(); break;
+            case Command::RetryMic: state->RetryMic(); break;
             case Command::StartMicCalibration: state->StartMicCalibration(); break;
             case Command::CheckForUpdates: state->CheckForUpdates(value != 0); break;
             case Command::IgnoreUpdate: state->IgnoreAvailableUpdate(); break;
@@ -501,7 +503,14 @@ namespace
                 tooltip += Config::DeviceAddress().value_or(L"");
                 if (snap.online) tooltip += L" · " + state->CurrentSourceName();
             }
-            tray.SetVisualState(visual, tooltip);
+            TrayMicBadge micBadge = TrayMicBadge::None;
+            if (snap.micEnabled)
+            {
+                bool live = snap.micStreaming && !snap.micMuted;
+                micBadge = live ? TrayMicBadge::Live : TrayMicBadge::Muted;
+                tooltip += live ? L" · 麦克风收音中" : L" · 麦克风已静音";
+            }
+            tray.SetVisualState(visual, tooltip, micBadge);
             QueuePublish();
         }
 

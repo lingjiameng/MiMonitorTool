@@ -1,28 +1,59 @@
-# GProControl — Redmi G Pro 显示器多端控制中心（Windows / macOS / 手机 WebUI）
+# GProControl — Redmi G Pro 显示器多端控制中心
 
-专为 **Redmi G Pro 智能显示器系列**（32U / 27U）打造的多端控制中心：**Windows 11 托盘面板 + macOS 菜单栏应用 + 手机/平板局域网 WebUI + 显示器端伴侣 App**。不用摸显示器背后的摇杆或找遥控器，直接在电脑或手机上调节亮度、音量、信号源、分区控光、320Hz / FreeSync、游戏准星、底部屏幕灯，并支持 **画质预设组 + 系统 HDR 联动 + `GPROU:` 分享码互通**。
+专为 **Redmi G Pro 智能显示器系列**（32U / 27U）打造的多端控制中心：**Windows 11 托盘面板 + macOS 原生菜单栏应用 + 手机/平板局域网 WebUI + 显示器端伴侣 App**。
 
-| Windows 桌面端（快捷与预设） | 手机端 WebUI（局域网扫码即控） |
-| :---: | :---: |
-| <img src="docs/images/windows-main.png" alt="GProControl Windows 主界面（快捷与预设）" width="320" /> | <img src="docs/images/mobile-quick.png" alt="GProControl 手机端 WebUI 主界面（快捷页）" width="210" /> |
+不用摸显示器背后的摇杆或找遥控器，直接在电脑或手机上调节亮度、音量、信号源、分区控光、320Hz / FreeSync、游戏准星、底部屏幕灯与自定义 RGB 增益，并支持 **画质预设组 + 全局快捷键 + 系统 HDR / 亮度联动 + `GPROU:` 分享码跨端互通**。
+
+| Windows 桌面端（深色） | macOS 原生客户端（深色） | 手机端 WebUI（局域网扫码） |
+| :---: | :---: | :---: |
+| <img src="docs/images/windows-main.png" alt="GProControl Windows 主界面" width="280" /> | <img src="docs/images/macos-quick.png" alt="GProControl macOS 主界面" width="280" /> | <img src="docs/images/mobile-quick.png" alt="GProControl 手机端 WebUI 主界面" width="185" /> |
 
 <details>
-<summary><b>点击展开更多桌面端界面截图（画面 / 游戏 / 灯效遥控 / 连接设置 / 预设管理）</b></summary>
+<summary><b>展开 Windows 桌面端更多截图（画面 / 游戏 / 灯效遥控 / 设置 4 页）</b></summary>
 
 <br />
 
 | 画面调节 | 游戏辅助 | 灯效与遥控 |
 | :---: | :---: | :---: |
-| <img src="docs/images/windows-picture.png" alt="桌面端画面页" width="250" /> | <img src="docs/images/windows-game.png" alt="桌面端游戏页" width="250" /> | <img src="docs/images/windows-light-remote.png" alt="桌面端灯效与遥控页" width="250" /> |
+| <img src="docs/images/windows-picture.png" alt="Windows 画面页" width="250" /> | <img src="docs/images/windows-game.png" alt="Windows 游戏页" width="250" /> | <img src="docs/images/windows-light-remote.png" alt="Windows 灯效与遥控页" width="250" /> |
 
 | 连接设置（一键安装伴侣 App） | 预设组管理（分享码 / 双槽位） |
 | :---: | :---: |
-| <img src="docs/images/windows-settings-connect.png" alt="桌面端连接设置" width="360" /> | <img src="docs/images/windows-settings-presets.png" alt="桌面端预设组管理" width="360" /> |
+| <img src="docs/images/windows-settings-connect.png" alt="Windows 连接设置" width="360" /> | <img src="docs/images/windows-settings-presets.png" alt="Windows 预设组管理" width="360" /> |
+
+| 联动与系统 | TV 专区（4K UI / APK 拖拽安装） |
+| :---: | :---: |
+| <img src="docs/images/windows-settings-system.png" alt="Windows 联动与系统" width="360" /> | <img src="docs/images/windows-settings-tv.png" alt="Windows TV 专区" width="360" /> |
 
 </details>
 
 <details>
-<summary><b>点击展开更多手机端 WebUI 截图（画面 / 游戏 / 灯效 / 设置与预设）</b></summary>
+<summary><b>展开 macOS 原生客户端更多截图（深色全套 + 浅色 Liquid Glass 亮点）</b></summary>
+
+<br />
+
+| 画面调节 | 游戏辅助 | 灯效与遥控 |
+| :---: | :---: | :---: |
+| <img src="docs/images/macos-picture.png" alt="macOS 画面页" width="250" /> | <img src="docs/images/macos-game.png" alt="macOS 游戏页" width="250" /> | <img src="docs/images/macos-light-remote.png" alt="macOS 灯效与遥控页" width="250" /> |
+
+| 连接设置 | 预设组管理（含全局快捷键） |
+| :---: | :---: |
+| <img src="docs/images/macos-settings-connect.png" alt="macOS 连接设置" width="360" /> | <img src="docs/images/macos-settings-presets.png" alt="macOS 预设组管理" width="360" /> |
+
+| 联动与系统 | TV 专区（4K UI / APK 拖拽安装） |
+| :---: | :---: |
+| <img src="docs/images/macos-settings-system.png" alt="macOS 联动与系统" width="360" /> | <img src="docs/images/macos-settings-tv.png" alt="macOS TV 专区" width="360" /> |
+
+**浅色模式外观（原生跟随系统 · macOS 26 Liquid Glass）**
+
+| 浅色主面板（快捷与预设） | 浅色画面调节 |
+| :---: | :---: |
+| <img src="docs/images/macos-light-quick.png" alt="macOS 浅色快捷页" width="280" /> | <img src="docs/images/macos-light-picture.png" alt="macOS 浅色画面页" width="280" /> |
+
+</details>
+
+<details>
+<summary><b>展开手机端 WebUI 更多截图（画面 / 游戏 / 灯效 / 设置与预设）</b></summary>
 
 <br />
 
@@ -36,91 +67,74 @@
 
 ## 兼容性与实测状态
 
-### 1. 支持的显示器型号
+### 支持的显示器型号
+支持基于 **EDID 产品码 + 设备信息自动识别**，也可在桌面端「设置 → 连接设置」或手机端「设置」顶部随时 **手动指定型号**：
 
-支持基于 **EDID 产品码 + 设备信息自动识别**，也可在桌面端「设置 → 连接设置」或手机端「设置」顶部 **手动指定型号**：
-
-| 显示器型号 | EDID 特征码 | 适配特性 | 测试状态 |
+| 显示器型号 | EDID 特征码 | 适配特性 | 实测状态 |
 | --- | --- | --- | --- |
-| **Redmi G Pro 32U (2026 款)** | `XMI300A` | 全功能支持（含 USB-C、HDMI eARC、1152 分区控光、320Hz 双模、屏幕灯） | ✅ **Windows + 手机端已完全实测** |
+| **Redmi G Pro 32U (2026 款)** | `XMI300A` | 全功能支持（USB-C、HDMI eARC、1152 分区控光、320Hz 双模、屏幕灯） | ✅ **Windows + macOS + 手机端已完全实测** |
 | **Redmi G Pro 27U (2026 款)** | `XMI3009` | 与 32U 主板与命令集同源，全功能支持 | 🔶 理论完全兼容，欢迎实机反馈 |
-| **Redmi G Pro 27U (2025 款)** | `XMI27B3` | 专属背部氛围灯（6 模式含屏幕同色 + 12 色预设）、FPS 帧率开关；自动隐藏无硬件的 USB-C / eARC / 定时器 / 秒表 / 动态清晰度 | ✅ **Windows 端已完全实测** |
+| **Redmi G Pro 27U (2025 款)** | `XMI27B3` | 专属背部氛围灯（6 模式含屏幕同色 + 12 色预设）、FPS 帧率开关；自动裁剪无硬件项 | ✅ **Windows 端已完全实测** |
 
-### 2. 多端支持说明
-- **Windows（Win10 1809+ / Win11 x64）**：配合 Redmi G Pro 32U 与 27U (2025 款) 已完成全链路实测；安装包**已内置官方 `adb`**，无需额外配置环境。
-- **macOS（macOS 13+ Apple Silicon）**：已通过 CI 编译与核心单测，安装包同样**已内置官方 `adb`**，欢迎 Mac 用户实机反馈；功能与 Windows 端基本对齐，仅缺少**主动开关系统 HDR**（macOS 暂不开放系统 HDR 开关 API，支持检测外接屏 HDR 状态自动跟随预设槽位）。
-- **手机 / 平板 WebUI（Android / iOS 浏览器）**：内置在显示器端伴侣 App 中，**目前仅支持局域网控制**（手机与显示器需连接在同一 Wi-Fi / 路由器下），扫码即可免输 Token 直连。
+### 多端平台说明
+- **Windows（Win10 1809+ / Win11 x64）**：原生 C++/WinRT + WinUI 3，已内置官方 `adb`，支持单屏 HDR 联动与系统亮度滑块联动。
+- **macOS（macOS 13+ · Apple Silicon & Intel 通用包）**：原生 SwiftUI + AppKit（采用 macOS 26 SDK 编译，原生适配 Liquid Glass 并向下兼容 macOS 13+），已内置官方 `adb`，功能与 Windows 基本全面对齐（含免辅助功能权限的全局预设快捷键与 TV 专区；因系统未开放主动开关 HDR API，支持自动检测外接屏 HDR 状态跟随预设槽位）。
+- **手机 / 平板 WebUI（Android / iOS 浏览器）**：内置在显示器端伴侣 App 中，**目前仅支持局域网控制**（同一 Wi-Fi / 路由器下），扫码免输 Token 直连。
 
 ---
 
-## 快速上手（桌面端用户 · 小白 3 步搞定）
+## 快速上手（桌面端 · 3 步搞定）
 
 > 推荐使用 **局域网直连模式**：响应最快（毫秒级）、无需电脑带蓝牙，也无需命令行操作。
 
-### 第 1 步：下载并打开桌面客户端
-前往 [GitHub Releases](https://github.com/lingjiameng/MiMonitorTool/releases) 下载最新版本：
-- **Windows**：下载 `GProControl-*-Windows-x64-Setup.exe` 安装（或解压便携版 `GProControl-*-Windows-x64.zip` 运行 `GProControl.exe`）。
-- **macOS**：下载 `GProControl-*-macOS-arm64.dmg` 打开后将 `GProControl.app` 拖入「应用程序」并启动（首次打开若提示无法验证开发者，右键点「打开」放行一次即可；后续升级因签名固定无需重新授权权限）。
+1. **下载并启动客户端**：前往 [GitHub Releases](https://github.com/lingjiameng/MiMonitorTool/releases) 下载最新版本：
+   - **Windows**：安装 `GProControl-*-Windows-x64-Setup.exe`（或解压便携版 `GProControl-*-Windows-x64.zip` 运行 `GProControl.exe`）。
+   - **macOS**：打开通用包 `GProControl-*-macOS-universal.dmg`，将 `GProControl.app` 拖入「应用程序」并启动（由于未做 Apple 付费公证，首次打开被拦截时请前往 **「系统设置 → 隐私与安全性」点击「仍要打开」**，或在终端执行 `xattr -cr /Applications/GProControl.app` 解除隔离）。
+2. **显示器开启一次「网络 ADB 调试」**：用遥控器进入显示器设置 → **关于** → 连续点击 **「产品型号」** 开启开发者模式 → 打开 **网络 ADB 调试**（仅首次一键安装/升级伴侣 App 时需要，装完可随时关闭）。
+3. **一键安装伴侣 App 并自动连接**：
+   - 点击任务栏 / 菜单栏图标 → **「设置与预设...」** → 保持 **「局域网直连（推荐）」**；
+   - 点击 **「扫描 ADB」**（或手动填入显示器 IP）→ 点击 **「一键安装 App」**；
+   - 客户端将自动推送安装伴侣 App、授权保活、**生成 10 位随机安全 Token 并双向同步**，完成后即自动连接。
 
-启动后，Windows 右下角任务栏 / macOS 顶部菜单栏会出现显示器图标（自动显示识别到的显示器型号与连接状态）。
-
-### 第 2 步：在显示器开启一次「网络 ADB 调试」
-使用显示器遥控器打开显示器设置 → **关于** → 连续点击 **「产品型号」** 开启开发者模式 → 在「账号与安全 / 开发者选项」中打开 **网络 ADB 调试**（仅首次一键安装或升级伴侣 App 时需要，装完后可随时关闭 ADB）。
-
-### 第 3 步：一键安装伴侣 App 并自动连接
-1. 点击托盘 / 菜单栏图标 → 点击 **「设置与预设...」**。
-2. 「连接方式」保持默认 **「局域网直连（推荐）」**。
-3. 在 **「通过 ADB 一键安装显示器伴侣 App」** 区域点击 **「扫描 ADB」**（或手动输入显示器 IP，如 `192.168.1.100`），点击 **「一键安装 App」**（安装包已内置官方 `adb`，无需手动安装 `platform-tools`，任意连接模式下均可直接执行）。
-4. 桌面端会自动完成：推送安装伴侣 App → 部署底层组件 → 授予权限与保活白名单 → **自动生成 10 位随机安全 Token 并同步到显示器与本机** → 自动拉起服务并连接。
-
-安装完成后即可畅快使用！以后电脑和显示器开机都会自动重连，此时也可以直接用手机扫码打开手机端控制台。
+> **macOS 老版本升级提示**：若此前安装过 v1.4.0 及更早版本的 macOS 客户端，请先退出并彻底删除旧版 `GProControl.app` 再安装新版，安装后在「连接设置」重新配对一次即可。
 
 ---
 
 ## 只想用手机端控制？（无需电脑客户端）
 
-> ⚠️ **注意**：手机端 WebUI **目前仅支持局域网控制**，请确保手机与显示器连接在**同一个 Wi-Fi / 路由器**下（暂不支持蓝牙直连或公网远程控制）。
+> ⚠️ 手机端 WebUI **目前仅支持局域网控制**，请确保手机与显示器连接在同一个 Wi-Fi / 路由器下。
 
-如果你不打算安装 Windows / macOS 桌面端，只想用手机或平板直接调节显示器，只需把伴侣 APK 安装到显示器上即可：
-
-1. **单独下载伴侣 APK**：前往 [GitHub Releases](https://github.com/lingjiameng/MiMonitorTool/releases) 下载 `GProControlBLE-*.apk`。
-2. **安装到显示器**：将 APK 拷贝到 U 盘插到显示器 USB 接口，用显示器自带的「高清播放器 / 文件管理」找到并安装（也可用手机无线传软件或命令行 `adb install` 安装）。
-3. **打开显示器端伴侣 App**：在显示器应用列表中启动 **GProControl 伴侣服务**，按提示确认所需权限，并保持 **「手机网页控制」** 为开启状态（默认开启），页面左侧会直接显示 **局域网访问二维码** 与地址（默认端口 `27892`）。
-4. **手机扫码免输 Token 直连**：确保手机与显示器在同一局域网，用手机相机或浏览器扫描显示器屏幕上的二维码即可自动完成配对登录（首次连接会弹窗让你确认显示器型号）。
-5. **（可选）添加到手机桌面**：由于局域网使用 `http://` 协议，浏览器不会自动弹出「安装应用」提示；如需一键直达，可在手机浏览器菜单中点击 **「添加快捷方式」**（iPhone Safari 为「分享 → 添加到主屏幕」）。
-6. **（可选）防止后台休眠断连**：在显示器伴侣 App 页面下方可按需打开「无障碍设置」与「电池优化设置」，提升切源与后台保活稳定性。
+1. 前往 [GitHub Releases](https://github.com/lingjiameng/MiMonitorTool/releases) 单独下载伴侣 APK（`GProControlBLE-*.apk`）。
+2. 通过 U 盘（显示器自带「高清播放器 / 文件管理」）或命令行 `adb install` 安装到显示器。
+3. 在显示器上打开 **GProControl 伴侣服务**，按提示确认权限，保持 **「手机网页控制」** 开启，屏幕左侧将显示 **局域网二维码** 与地址（默认端口 `27892`）。
+4. 手机相机或浏览器扫码即可免输 Token 直连（首次连接会弹窗确认显示器型号）。
+5. **添加到手机桌面（可选）**：局域网为 `http://` 协议，浏览器不会自动弹出 PWA 安装提示，可在浏览器菜单中点击 **「添加快捷方式」**（iPhone Safari 为「分享 → 添加到主屏幕」）。
 
 ---
 
-## 三种桌面连接模式（独立并列，按需选择）
+## 核心功能亮点
 
-在「设置与预设 → 连接设置」中可随时切换三种完全独立的模式：
-
-| 连接模式 | 适合人群 | 特点 |
+### 1. 三种独立连接模式（按需切换）
+| 连接模式 | 适用场景 | 特点 |
 | --- | --- | --- |
-| **局域网直连（推荐）** | 电脑和显示器在同一路由器 / 局域网下 | 速度最快、滑条跟手，**不需要电脑有蓝牙**，支持 UDP 一键自动发现显示器，同时与手机 WebUI 复用 `27892` 端口 |
-| **蓝牙直连（BLE）** | 显示器不连 Wi-Fi / 跨网段使用 | 低功耗蓝牙直连，显示器断网也能控制全部功能 |
-| **纯 ADB 模式** | 不想在显示器上安装任何 App | 直接走显示器 5555 端口控制，支持局域网扫描发现 |
+| **局域网直连（推荐）** | 电脑与显示器在同一局域网 | 毫秒级响应、滑条跟手、免蓝牙、UDP 自动发现，与手机 WebUI 共用 `27892` 端口 |
+| **蓝牙直连（BLE）** | 显示器断网 / 跨网段使用 | 低功耗蓝牙直连，无网络也能控制全部功能 |
+| **纯 ADB 模式** | 不想在显示器安装任何 App | 直接走显示器 5555 端口控制，支持局域网扫描发现 |
 
-> **安全说明**：显示器端伴侣 App 采用横屏双栏 TV 界面（支持遥控器高对比度焦点导航），首次启动生成 **10 位随机安全 Token**，支持随时重置 Token、刷新一次性扫码配对码，或分别开关局域网 / 蓝牙 / 手机网页控制服务。
+> 显示器端伴侣 App 采用横屏双栏 TV 界面（支持遥控器焦点导航），首次启动生成 **10 位随机 Token**，支持随时重置 Token、刷新一次性扫码配对码，以及分别开关局域网 / 蓝牙 / 手机网页控制服务。
 
----
+### 2. 画质预设组 + 全局快捷键 + HDR 联动 + 分享码
+- **一键切换场景**：内置 `日常办公`、`FPS 竞技`、`HDR 影院`、`夜间护眼`（均可自由编辑与删除），**Windows 与 macOS 均支持全局预设快捷键**（macOS 基于 Carbon 热键，无需开启辅助功能权限）。
+- **SDR / HDR 双槽位与差量更新**：每个预设独立保存 SDR 与 HDR 参数，应用时自动跳过未改动项，避免重复写入与闪屏。
+- **系统 HDR 联动**：Windows 端支持按预设定向开关目标红米显示器 HDR（不影响副屏；纯远程控制未直连时自动跳过本机检测）；macOS 端支持自动检测外接屏 HDR 状态跟随对应预设槽位。
+- **三端 `GPROU:` 分享码互通**：支持一键生成/导入紧凑分享码或 JSON 文件，Windows / macOS / 手机 WebUI 预设完全互通。
 
-## 核心功能一览
-
-### 1. 画质预设组 + 系统 HDR 联动 + `GPROU:` 分享码
-- **一键切换场景**：桌面端与手机端首页均展示预设卡片（内置 `日常办公`、`FPS 竞技`、`HDR 影院`、`夜间护眼`，均可自由修改与删除），Windows 端支持托盘右键快速切换与全局快捷键（`Ctrl+Alt+1..4`、`Ctrl+Alt+P` 循环切换）。
-- **联动电脑系统 HDR**：Windows 端每个预设可单独设置「切换时联动系统 HDR」（`保持不变` / `自动开启` / `自动关闭`），**仅针对目标红米显示器切换，不影响多屏副屏；未直连本机（纯远程控制）时自动跳过本机 HDR 检测，绝不误判笔记本内屏**；macOS 端支持检测外接屏 HDR 状态自动跟随预设槽位。
-- **SDR / HDR 双槽位隔离与差量更新**：每个预设独立保存 SDR 与 HDR 两套画质参数，应用时自动对比当前显示器状态跳过未改动项，避免重复写入与闪屏。
-- **跨端 `GPROU:` 分享码 & JSON 导入导出**：支持一键生成紧凑的 `GPROU:` 分享码（带机型与预设名文本前缀）或批量导出/导入 JSON 文件，Windows / macOS / 手机端 WebUI 三端预设格式完全互通。
-
-### 2. 完整硬件参数控制与 TV 专区
-- **快捷页**：预设组卡片、亮度与音量滑条、一键静音、手机端支持信号源直切与「管理」直达预设页。
-- **画面页**：画面模式（标准 / 游戏 / 电影）、精密控光（关 / 低 / 中 / 高）、色温（含自定义 RGB 三色增益）、色域、灰阶响应时间、运动补偿（MEMC）、HDR 色调映射、自动光感、动态清晰度、黑色级别 / 对比度 / 饱和度 / 色调 / 锐度、恢复模式默认。
-- **游戏页**：320Hz 竞技模式、FreeSync Pro、游戏准星与动态准星、狙击镜与狙击夜视、暗场增强 Pro、FPS 计数器、秒表、游戏定时器。
-- **灯效与遥控**：屏幕灯（底部炫彩灯：照明 / 氛围 / 纯色 / 七彩 / 关 + 亮度 / 色温 / 颜色，2025 款 27U 自动切换为背部氛围灯）、信号源切换（DP / HDMI 1 / HDMI 2 / USB-C）、声音输出（扬声器 / HDMI eARC / 耳机孔）、**桌面端独立可拖动置顶遥控器弹窗** / **手机端独立全屏虚拟遥控器**。
-- **Windows TV 专区**：支持拖拽 APK 一键推送安装到显示器，以及实验性 4K UI 模式切换（带风险提示与一键恢复 1080p）。
-- **系统增强**：接管键盘音量键直控显示器音量（Windows 按住 `Alt` / macOS 按住 `Option` 临时调系统音量）、**联动 Windows 系统亮度滑块 / 笔记本亮度快捷键同步调节显示器背光**、开机自启、Windows 分辨率/DPI 切换自适应不位移、悬浮提示 HUD。
+### 3. 全功能硬件控制、精准数值校色与 TV 专区
+- **画面调节**：画面模式、精密控光、色温（**全端自定义色温支持直接输入红/绿/蓝增益数值 `524–1524`**，与滑条双向同步）、色域、灰阶响应、运动补偿（MEMC）、HDR 色调映射、自动光感、动态清晰度、黑色级别 / 对比度 / 饱和度 / 色调 / 锐度、一键恢复默认。
+- **游戏辅助**：320Hz 竞技模式、FreeSync Pro、游戏准星与动态准星、狙击镜与狙击夜视、暗场增强 Pro、FPS 计数器、秒表、游戏定时器。
+- **灯效与虚拟遥控**：底部炫彩灯（2025 款 27U 自动切为背部氛围灯）、信号源、声音输出，以及 **桌面端可拖动置顶虚拟遥控器**（支持方向键 / 回车 / Esc）与 **手机端全屏虚拟遥控器**。
+- **TV 专区（Windows & macOS）**：独立虚线拖拽区一键安装第三方 TV APK，以及实验性 4K UI 模式切换（带风险二次确认与一键恢复 1080p）。
+- **系统级联动**：接管键盘音量键直控显示器音量（Windows 按住 `Alt` / macOS 按住 `Option` 临时调系统音量）、Windows 系统亮度滑块 / 笔记本快捷键联动显示器背光、开机自启、悬浮 HUD。
 
 ---
 
@@ -129,49 +143,49 @@
 <details>
 <summary><b>Q1：一键安装伴侣 App 或扫描 ADB 时提示无法连接 / 扫不到设备？</b></summary>
 
-1. 请确认电脑与显示器连接在同一个局域网（同一路由器下）。
-2. **检查是否开启了本地代理 / TUN 虚拟网卡**（如 Clash、v2rayN 等）：代理可能劫持局域网连接导致 ADB 扫描不全或连不上，建议暂时关闭代理或将局域网网段加入直连绕过。
-3. 请确认显示器已通过「设置 → 关于 → 连续点击产品型号」开启开发者模式，并打开「网络 ADB 调试」；首次连接时显示器屏幕会弹出授权框，请用遥控器勾选「始终允许」并确认。
-4. 安装包已内置官方 `adb`，若仍提示未找到 `adb`，请确认便携版解压完整（`Assets` 目录完整未被杀毒软件误删）。
+1. 请确认电脑与显示器在同一个局域网（同一路由器下）。
+2. **检查是否开启了本地代理 / TUN 虚拟网卡**（如 Clash、v2rayN 等）：代理可能劫持局域网流量导致 ADB 扫描不全或连不上，建议暂时关闭代理或将局域网网段加入直连绕过。
+3. 确认显示器已开启「网络 ADB 调试」，首次连接时用遥控器在显示器屏幕勾选「始终允许」并确认。
+4. 安装包已内置官方 `adb`，若便携版提示未找到 `adb`，请检查 `Assets` 目录是否完整或被安全软件误删。
 </details>
 
 <details>
 <summary><b>Q2：只用局域网或手机端控制，可以关掉显示器的蓝牙广播吗？</b></summary>
 
-可以。在显示器上打开 **GProControl 伴侣服务**，用遥控器选中并关闭 **「蓝牙控制」** 即可，且后续覆盖升级伴侣 App 时会保留你手动设置的开关状态。
+可以。在显示器上打开 **GProControl 伴侣服务**，用遥控器关闭 **「蓝牙控制」** 即可，后续覆盖升级伴侣 App 会保留你的开关设置。
 </details>
 
 <details>
 <summary><b>Q3：自动识别型号不对，或手里是其他红米型号怎么办？</b></summary>
 
-桌面端进入「设置与预设 → 连接设置」，或手机端进入「设置」，在顶部的 **「显示器型号」** 下拉框中均可随时手动指定型号；桌面端下方会显示当前读取到的设备码，欢迎把新机型的信息反馈到 Issue 以便加入自动识别表。
+桌面端「设置与预设 → 连接设置」或手机端「设置」顶部均可随时手动指定型号；桌面端下方会显示当前读取到的设备码，欢迎在 Issue 反馈新机型信息。
 </details>
 
 <details>
 <summary><b>Q4：为什么手机浏览器打开 WebUI 没有自动提示「安装应用」？</b></summary>
 
-浏览器自动弹出 PWA 安装提示需要 `HTTPS` 协议，而显示器局域网控制台使用 `http://192.168.x.x:27892/`，无法给内网 IP 签发受信任的 HTTPS 证书。如需桌面快捷入口，直接在手机浏览器菜单中点击 **「添加快捷方式」**（iPhone Safari 为「分享 → 添加到主屏幕」）即可。
+浏览器自动弹出 PWA 安装提示需要 `HTTPS`，局域网地址（`http://192.168.x.x:27892/`）无法签发受信任的 HTTPS 证书。如需桌面图标，直接在手机浏览器菜单点 **「添加快捷方式」**（iPhone Safari 为「分享 → 添加到主屏幕」）即可。
 </details>
 
 <details>
-<summary><b>Q5：macOS 首次打开提示“无法验证开发者”？</b></summary>
+<summary><b>Q5：macOS 打开时提示“无法验证开发者”或“已损坏，无法打开”怎么办？</b></summary>
 
-由于 macOS 版采用免费持久自签名证书（未经 Apple 付费公证），首次打开时请右键点击 `GProControl.app` 选择「打开」（或在「系统设置 → 隐私与安全性」点击「仍要打开」）。放行一次后即可正常使用，且因签名证书固定，后续升级版本不会丢失蓝牙与辅助功能权限。
+macOS 通用包采用免费持久自签名证书（未经 Apple 付费公证），从浏览器下载的新版本会被系统打上隔离标记，在 macOS 15 / 26 上首次打开会被 Gatekeeper 拦截（不是安装包损坏）。任选以下一种方式放行一次即可：
+
+1. **系统设置放行**：双击触发一次拦截弹窗后，打开 **「系统设置 → 隐私与安全性」**，滚动到最下方点击 **「仍要打开」** 并输入密码确认。
+2. **终端一行命令解除隔离（推荐，最省事）**：
+   ```bash
+   xattr -cr /Applications/GProControl.app
+   ```
+
+> 说明：通过浏览器下载每个新版本后首次启动都需按上述方式放行一次；由于安装包使用固定自签名证书，已授予的蓝牙与辅助功能等系统权限在升级后会自动保留，无需重新授权。
 </details>
 
 <details>
-<summary><b>Q6：切换 FreeSync 或显示器待机唤醒后，画面模式突然变成「游戏模式」、锐度/色域变化，或 Windows 色彩模式跳变怎么办？</b></summary>
+<summary><b>Q6：切换 FreeSync 或待机唤醒后，画面模式或 Windows 色彩状态变化怎么办？</b></summary>
 
-1. **为什么画面模式和锐度/色域会变（显示器固件行为）**：
-   - 小米/红米显示器固件会**按画面模式独立记忆**锐度、色域、色温、黑色级别、对比度等参数。
-   - 部分机型固件（如 Redmi G Pro 27U 2026）在开启 FreeSync 或从待机唤醒后，会自动切到「游戏模式」，从而加载游戏模式自身记忆的出厂参数（例如默认锐度 25 与不同色域）。
-   - **处理方式**：
-     - 如果希望在游戏模式下去掉高锐化，只需在游戏模式下将锐度调为 `0` 一次，显示器固件便会记住该设置；
-     - 如果希望在开启 FreeSync 时保持「标准模式」，直接在控制面板切回「标准模式」（固件会自动恢复标准模式记忆的参数），或新建一个包含 FreeSync 与标准模式的**预设组**一键切换（软件会先等链路握手稳定后再下发画面参数）；
-     - 单独切换 FreeSync / 320Hz 后，软件会在链路稳定后自动回读并刷新界面，如实反映显示器当前的真实模式与参数，不会在后台强制覆盖你的手动或遥控器操作。
-2. **为什么切换 FreeSync / 320Hz 时 Windows HDR 或 SDR 自动色彩管理（ACM）可能变化**：
-   - 切换 FreeSync / 320Hz 会更换显示器 EDID 并触发热插拔重连，而 Windows 会按不同 EDID 分别记忆「使用 HDR」与 Win11 24H2+「自动色彩管理（WCG/ACM）」开关。
-   - Windows 端 GProControl 在通过软件切换 FreeSync / 320Hz 或应用预设时，会在链路重连稳定后自动保持切换前的系统色彩状态（`SDR` / `SDR ACM` / `HDR`），或按预设的「系统 HDR」配置同步到新 EDID。
+1. **画面模式与锐度/色域变化（显示器固件行为）**：部分机型开启 FreeSync 或唤醒后固件会自动切至「游戏模式」并加载该模式独立记忆的参数。在游戏模式下把锐度调为 `0` 一次固件即可记住；或新建包含 FreeSync + 标准模式的预设组一键切换。
+2. **Windows HDR / 自动色彩管理（ACM）变化**：切换 FreeSync / 320Hz 会触发 EDID 变更重连，Windows 会按 EDID 分别记忆色彩开关。Windows 端 GProControl 已在切模/应用预设后自动保持切换前的系统色彩状态（`SDR` / `SDR ACM` / `HDR`）或按预设同步到新 EDID。
 </details>
 
 ---
@@ -187,35 +201,14 @@ MiMonitorTool/
 ├─ Assets/                         # 设备端运行 JAR
 ├─ docs/images/                    # README 界面截图（已清理元数据）
 ├─ web/                            # 手机/平板局域网 WebUI（Vue 3 + TypeScript + Tailwind）
-│  ├─ src/                         # App / QuickTab / PictureTab / GameTab / LightTab / SettingsTab / RemoteTab
-│  └─ tests/shareCodec.test.mjs    # 预设引擎与 GPROU 分享码单元测试
 ├─ android/                        # 显示器端伴侣 APK（纯 Java，零第三方依赖，内嵌 web/dist）
-│  ├─ src/com/gprocontrol/ble/     # BleControlService / LanControlServer / WebHttpHandler / WebPresetStore / MonitorController
-│  ├─ tests/WebControlTests.java   # 纯 Java WebUI 安全校验、二维码与预设存储单测
-│  ├─ build-apk.sh                 # Android SDK CLI 构建与签名脚本
-│  └─ install-apk.sh               # 可选命令行 ADB 安装脚本
-├─ windows/                        # Windows 原生 C++/WinRT + WinUI 3 应用
-│  ├─ GProControl.vcxproj          # Visual Studio 2022 / WinUI 3 自包含工程
-│  ├─ MonitorTypes.h               # 硬件映射、多机型 EDID 识别与能力表
-│  ├─ PresetEngine.h/.cpp          # 跨平台预设组引擎（SDR/HDR 双槽位 + GPROU 分享码 + 系统 HDR 联动）
-│  ├─ BleProtocolCore.h/.cpp       # 统一指令协议编解码（局域网 & 蓝牙共用）
-│  ├─ LanClient.h/.cpp             # 局域网 TCP 客户端与 UDP 自动发现
-│  ├─ BleClient.h/.cpp             # Windows BLE GATT 客户端
-│  ├─ Adb.h/.cpp & Device.h/.cpp   # ADB 执行器、硬件控制与一键部署伴侣 App
-│  ├─ NetworkScan.h/.cpp           # 无线 ADB 局域网扫描（含真 ADB 握手校验与代理检测）
-│  ├─ HdrMonitor.h/.cpp            # DisplayConfig 单屏 HDR 检测与切换
-│  ├─ MainWindow.h/.cpp            # Win11 托盘弹出面板（自适应分辨率/DPI 切换）
-│  ├─ RemoteWindow.h/.cpp          # 独立可拖动置顶遥控器弹窗
-│  ├─ SettingsWindow.h/.cpp        # 连接设置 / 预设组管理 / 联动与系统 / TV 专区窗口
-│  ├─ OverlayHud.h/.cpp            # Acrylic 悬浮提示
-│  ├─ TrayHost.cpp & App.cpp       # 双进程托盘宿主与 WinUI 渲染进程 IPC
-│  └─ tests/CoreTests.cpp          # 核心映射、机型识别、预设组与协议单元测试
-├─ macos/                          # macOS 原生 SwiftUI 菜单栏应用（macOS 13+ arm64）
+├─ windows/                        # Windows 原生 C++/WinRT + WinUI 3 应用（x64）
+├─ macos/                          # macOS 原生 SwiftUI + AppKit 菜单栏应用（Universal arm64 + x86_64）
 │  ├─ Sources/Core/                # MonitorTypes / Config / Protocol / PresetEngine / LanClient / BleClient / Adb / Device
-│  ├─ Sources/App/                 # GProControlApp / AppState / DisplayDetector / PanelContent / SettingsView / RemotePanel / VolumeHUD
+│  ├─ Sources/App/                 # GProControlApp / AppState / Theme / PanelContent / SettingsView / RemotePanel / PresetHotkeyManager
 │  ├─ Tests/main.swift             # macOS Core Swift 单元测试
-│  └─ build.sh & test.sh           # 纯 swiftc CLI 编译与测试脚本
-└─ .github/workflows/              # Windows + macOS + Android + WebUI 联合自动构建与发布 CI
+│  └─ build.sh & test.sh           # Universal Binary 编译与测试脚本
+└─ .github/workflows/              # Windows + macOS Universal + Android + WebUI 自动构建与发布 CI
 ```
 
 ### 1. 构建手机端 WebUI 与显示器端伴侣 APK（Linux / macOS）
@@ -232,11 +225,11 @@ cd windows
 .\package.ps1
 ```
 
-### 3. 构建与测试 macOS 客户端（macOS 13+ Apple Silicon）
+### 3. 构建与测试 macOS 通用包（macOS 13+ Apple Silicon & Intel）
 ```bash
 ./macos/test.sh
 ./macos/build.sh
-# 产物：macos/build/GProControl.app
+# 产物：macos/build/GProControl.app（arm64 + x86_64 Universal）
 ```
 
 ### 4. 运行 C++ 核心单元测试

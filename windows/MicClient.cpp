@@ -584,21 +584,24 @@ namespace Mic
             bool showConnecting = true;
             int failCount = 0;
 
-            auto backoffOrPause = [&]() {
+            auto backoffOrPause = [&](std::wstring const& baseReason) {
                 if (stopRequested.load() || pauseReconnect.load() || forceNext.load() || retryNow.load()) return;
                 if (failCount < kMaxAutoRetries)
                 {
+                    if (!baseReason.empty())
+                        SetStatus(baseReason + L"（自动重试中）", false, false, false);
                     SleepInterruptible(kRetryDelaysMs[failCount++]);
                 }
                 else
                 {
-                    std::wstring curText;
+                    std::wstring reason = baseReason;
+                    if (reason.empty())
                     {
                         std::lock_guard lock(mutex);
-                        curText = status.text;
+                        reason = status.text;
                     }
                     pauseReconnect.store(true);
-                    SetStatus(curText + L"（已暂停自动重试）", false, false, true);
+                    SetStatus(reason + L"（已暂停自动重试）", false, false, true);
                 }
             };
 
@@ -620,9 +623,8 @@ namespace Mic
                 auto cable = FindVirtualCable(devName);
                 if (!cable)
                 {
-                    SetStatus(L"未检测到虚拟声卡（请安装并启用 VB-CABLE）", false);
                     showConnecting = true;
-                    backoffOrPause();
+                    backoffOrPause(L"未检测到虚拟声卡（请安装并启用 VB-CABLE）");
                     continue;
                 }
 
@@ -636,8 +638,7 @@ namespace Mic
                 {
                     if (!stopRequested.load())
                     {
-                        SetStatus(L"无法连接显示器 " + hp, false);
-                        backoffOrPause();
+                        backoffOrPause(L"无法连接显示器 " + hp);
                     }
                     continue;
                 }
@@ -655,7 +656,8 @@ namespace Mic
                 bool doForce = forceNext.exchange(false);
                 pauseReconnect.store(false);
                 bool hadSession = false;
-                int retryPauseMs = PumpSession(s, tokenUtf8, clientIdUtf8, hostNameUtf8, doForce, *cable, hadSession);
+                std::wstring retryReason;
+                int retryPauseMs = PumpSession(s, tokenUtf8, clientIdUtf8, hostNameUtf8, doForce, *cable, hadSession, retryReason);
                 if (hadSession)
                 {
                     failCount = 0;
@@ -664,7 +666,7 @@ namespace Mic
                 CloseActiveSocket();
                 if (!stopRequested.load() && retryPauseMs > 0 && !pauseReconnect.load())
                 {
-                    backoffOrPause();
+                    backoffOrPause(retryReason);
                 }
             }
             Log::Line(L"MicClient stopped");
@@ -677,7 +679,8 @@ namespace Mic
             std::string const& hostNameUtf8,
             bool force,
             OutputDevice const& cable,
-            bool& hadSession)
+            bool& hadSession,
+            std::wstring& retryReason)
         {
             std::string req = "MIC_STREAM " + tokenUtf8 + " " + clientIdUtf8 + " " + hostNameUtf8;
             if (force) req += " FORCE";
@@ -686,7 +689,7 @@ namespace Mic
                 std::lock_guard slock(sendMutex);
                 if (!SendAll(s, req.data(), req.size()))
                 {
-                    SetStatus(L"握手发送失败", false);
+                    retryReason = L"握手发送失败";
                     return 2000;
                 }
             }
@@ -694,7 +697,7 @@ namespace Mic
             uint8_t tag[4]{};
             if (!RecvExact(s, tag, 4))
             {
-                SetStatus(L"显示器未响应麦克风握手", false);
+                retryReason = L"显示器未响应麦克风握手";
                 return 2500;
             }
 
@@ -703,7 +706,7 @@ namespace Mic
                 std::string errLine = ReadRestOfLine(s, std::string(reinterpret_cast<char*>(tag), 4));
                 if (errLine.find("GPMIC_DISABLED") != std::string::npos)
                 {
-                    SetStatus(L"显示器伴侣 App 未开启「麦克风推流」开关", false);
+                    retryReason = L"显示器伴侣 App 未开启「麦克风推流」开关";
                     return 3000;
                 }
                 if (errLine.find("GPMIC_UNAUTHORIZED") != std::string::npos)
@@ -720,7 +723,7 @@ namespace Mic
                 }
                 if (errLine.find("GPMIC_UNAVAILABLE") != std::string::npos)
                 {
-                    SetStatus(L"显示器录音权限未授予或麦克风不可用", false);
+                    retryReason = L"显示器录音权限未授予或麦克风不可用";
                     return 4000;
                 }
                 if (errLine.rfind("GPMIC_BUSY", 0) == 0)
@@ -739,7 +742,7 @@ namespace Mic
             uint8_t fmt[6]{};
             if (!RecvExact(s, fmt, 6))
             {
-                SetStatus(L"音频格式头读取失败，正在重试...", false);
+                retryReason = L"音频格式头读取失败";
                 return 2000;
             }
 
@@ -751,14 +754,14 @@ namespace Mic
             int bits = fmt[5];
             if (rate < 8000 || rate > 384000 || channels < 1 || channels > 8 || bits != 16)
             {
-                SetStatus(L"显示器返回的音频格式不受支持", false);
+                retryReason = L"显示器返回的音频格式不受支持";
                 return 4000;
             }
 
             WaveOutPlayer player;
             if (!player.Open(cable.id, rate, channels, bits))
             {
-                SetStatus(L"无法打开虚拟声卡输出：" + cable.name, false);
+                retryReason = L"无法打开虚拟声卡输出：" + cable.name;
                 return 4000;
             }
             hadSession = true;
@@ -867,7 +870,7 @@ namespace Mic
 
                 if (!player.Write(pcm.data(), fLen))
                 {
-                    SetStatus(L"虚拟声卡写入失败，正在重连...", false);
+                    retryReason = L"虚拟声卡写入失败";
                     return 2500;
                 }
                 if (!announced || wasMuted)
@@ -879,7 +882,7 @@ namespace Mic
 
             if (!stopRequested.load() && !pauseReconnect.load())
             {
-                SetStatus(announced ? L"连接已断开，正在重连..." : L"未收到音频数据，正在重试...", false);
+                retryReason = announced ? L"连接已断开" : L"未收到音频数据";
             }
             return 2000;
         }

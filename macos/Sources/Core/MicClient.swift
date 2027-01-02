@@ -608,22 +608,26 @@ final class MicClient {
         var showConnecting = true
         var failCount = 0
 
-        func backoffOrPause() {
+        func backoffOrPause(_ baseReason: String) {
             cond.lock()
             let skip = stopRequested || pauseReconnect || forceNext || retryNow
             cond.unlock()
             if skip { return }
 
             if failCount < retryDelaysMs.count {
+                if !baseReason.isEmpty {
+                    setStatus(baseReason + "（自动重试中）", streaming: false, busy: false, retryPaused: false)
+                }
                 let delay = retryDelaysMs[failCount]
                 failCount += 1
                 sleepInterruptible(ms: delay)
             } else {
+                var reason = baseReason
                 cond.lock()
-                let curText = currentStatus.text
+                if reason.isEmpty { reason = currentStatus.text }
                 pauseReconnect = true
                 cond.unlock()
-                setStatus(curText + "（已暂停自动重试）", streaming: false, busy: false, retryPaused: true)
+                setStatus(reason + "（已暂停自动重试）", streaming: false, busy: false, retryPaused: true)
             }
         }
 
@@ -647,9 +651,8 @@ final class MicClient {
             cond.unlock()
 
             guard let cable = MicDeviceDiscovery.findVirtualCable(preferredName: deviceName) else {
-                setStatus("未检测到虚拟声卡（请安装 BlackHole 2ch）", streaming: false)
                 showConnecting = true
-                backoffOrPause()
+                backoffOrPause("未检测到虚拟声卡（请安装 BlackHole 2ch）")
                 continue
             }
 
@@ -661,8 +664,7 @@ final class MicClient {
             let fd = connectWithTimeout(host: host, port: port, timeoutMs: 3000)
             if fd < 0 {
                 if !isStopped() {
-                    setStatus("无法连接显示器 \(hostPort)", streaming: false)
-                    backoffOrPause()
+                    backoffOrPause("无法连接显示器 \(hostPort)")
                 }
                 continue
             }
@@ -680,6 +682,7 @@ final class MicClient {
             cond.unlock()
 
             var hadSession = false
+            var retryReason = ""
             let retryPauseMs = pumpSession(
                 fd: fd,
                 token: token,
@@ -687,7 +690,8 @@ final class MicClient {
                 hostName: hostName,
                 force: doForce,
                 cable: cable,
-                hadSession: &hadSession
+                hadSession: &hadSession,
+                retryReason: &retryReason
             )
             if hadSession {
                 failCount = 0
@@ -700,7 +704,7 @@ final class MicClient {
             let stopped = stopRequested
             cond.unlock()
             if !stopped && retryPauseMs > 0 && !paused {
-                backoffOrPause()
+                backoffOrPause(retryReason)
             }
         }
     }
@@ -712,7 +716,8 @@ final class MicClient {
         hostName: String,
         force: Bool,
         cable: MicOutputDevice,
-        hadSession: inout Bool
+        hadSession: inout Bool,
+        retryReason: inout String
     ) -> Int {
         var req = "MIC_STREAM \(token) \(clientId) \(hostName)"
         if force { req += " FORCE" }
@@ -722,13 +727,13 @@ final class MicClient {
         let sent = sendAll(fd: fd, data: Array(req.utf8))
         sendLock.unlock()
         if !sent {
-            setStatus("握手发送失败", streaming: false)
+            retryReason = "握手发送失败"
             return 2000
         }
 
         var tag = [UInt8](repeating: 0, count: 4)
         guard recvExact(fd: fd, buffer: &tag, count: 4) else {
-            setStatus("显示器未响应麦克风握手", streaming: false)
+            retryReason = "显示器未响应麦克风握手"
             return 2500
         }
 
@@ -736,7 +741,7 @@ final class MicClient {
             let prefix = String(bytes: tag, encoding: .utf8) ?? ""
             let errLine = readRestOfLine(fd: fd, prefix: prefix)
             if errLine.contains("GPMIC_DISABLED") {
-                setStatus("显示器伴侣 App 未开启「麦克风推流」开关", streaming: false)
+                retryReason = "显示器伴侣 App 未开启「麦克风推流」开关"
                 return 3000
             }
             if errLine.contains("GPMIC_UNAUTHORIZED") {
@@ -750,7 +755,7 @@ final class MicClient {
                 return 0
             }
             if errLine.contains("GPMIC_UNAVAILABLE") {
-                setStatus("显示器录音权限未授予或麦克风不可用", streaming: false)
+                retryReason = "显示器录音权限未授予或麦克风不可用"
                 return 4000
             }
             if errLine.hasPrefix("GPMIC_BUSY") {
@@ -767,7 +772,7 @@ final class MicClient {
 
         var fmt = [UInt8](repeating: 0, count: 6)
         guard recvExact(fd: fd, buffer: &fmt, count: 6) else {
-            setStatus("音频格式头读取失败", streaming: false)
+            retryReason = "音频格式头读取失败"
             return 2000
         }
 
@@ -775,13 +780,13 @@ final class MicClient {
         let channels = Int(fmt[4])
         let bits = Int(fmt[5])
         guard rate >= 8000, rate <= 384000, channels >= 1, channels <= 8, bits == 16 else {
-            setStatus("显示器返回的音频格式不受支持", streaming: false)
+            retryReason = "显示器返回的音频格式不受支持"
             return 4000
         }
 
         let player = AudioQueuePlayer()
         guard player.open(deviceUID: cable.uid, sampleRate: rate, channels: channels, bitsPerSample: bits) else {
-            setStatus("无法打开虚拟声卡输出：\(cable.name)", streaming: false)
+            retryReason = "无法打开虚拟声卡输出：\(cable.name)"
             return 4000
         }
         defer { player.close() }
@@ -908,7 +913,7 @@ final class MicClient {
         }
 
         if !isStopped() {
-            setStatus("麦克风连接中断", streaming: false)
+            retryReason = "麦克风连接中断"
         }
         return 1500
     }

@@ -2,7 +2,7 @@
 
 专为 **Redmi G Pro 智能显示器系列**（32U / 27U）打造的多端控制中心：**Windows 11 托盘面板 + macOS 原生菜单栏应用 + 手机/平板局域网 WebUI + 显示器端伴侣 App**。
 
-不用摸显示器背后的摇杆或找遥控器，直接在电脑或手机上调节亮度、音量、信号源、分区控光、320Hz / FreeSync、游戏准星、底部屏幕灯与自定义 RGB 增益，并支持 **画质预设组 + 全局快捷键 + 系统 HDR / 亮度联动 + `GPROU:` 分享码跨端互通**。
+不用摸显示器背后的摇杆或找遥控器，直接在电脑或手机上调节亮度、音量、信号源、分区控光、320Hz / FreeSync、游戏准星、底部屏幕灯与自定义 RGB 增益，并支持 **画质预设组 + 全局快捷键 + 系统 HDR / 亮度联动 + `GPROU:` 分享码跨端互通 + 显示器远场麦克风接入电脑**。
 
 | Windows 桌面端（深色） | macOS 原生客户端（深色） | 手机端 WebUI（局域网扫码） |
 | :---: | :---: | :---: |
@@ -133,8 +133,15 @@
 - **画面调节**：画面模式、精密控光、色温（**全端自定义色温支持直接输入红/绿/蓝增益数值 `524–1524`**，与滑条双向同步）、色域、灰阶响应、运动补偿（MEMC）、HDR 色调映射、自动光感、动态清晰度、黑色级别 / 对比度 / 饱和度 / 色调 / 锐度、一键恢复默认。
 - **游戏辅助**：320Hz 竞技模式、FreeSync Pro、游戏准星与动态准星、狙击镜与狙击夜视、暗场增强 Pro、FPS 计数器、秒表、游戏定时器。
 - **灯效与虚拟遥控**：底部炫彩灯（2025 款 27U 自动切为背部氛围灯）、信号源、声音输出，以及 **桌面端可拖动置顶虚拟遥控器**（支持方向键 / 回车 / Esc）与 **手机端全屏虚拟遥控器**。
-- **TV 专区（Windows & macOS）**：独立虚线拖拽区一键安装第三方 TV APK，以及实验性 4K UI 模式切换（带风险二次确认与一键恢复 1080p）。
+- **TV 专区（Windows & macOS）**：独立虚线拖拽区一键安装第三方 TV APK、实验性 4K UI 模式切换（带风险二次确认与一键恢复 1080p），以及独立的「显示器远场麦克风」模块。
 - **系统级联动**：接管键盘音量键直控显示器音量（Windows 按住 `Alt` / macOS 按住 `Option` 临时调系统音量）、Windows 系统亮度滑块 / 笔记本快捷键联动显示器背光、开机自启、悬浮 HUD。
+
+### 4. 显示器远场麦克风（Windows & macOS · 独立模块）
+将显示器内置的 4 麦远场阵列以虚拟麦克风形式接入电脑（复用现有局域网连接与安全 Token），默认完全关闭、零侵入主控链路（详见 [设计说明](docs/mic-stream-design.md)）：
+- **三层开关与绝对隐私**：电视端总开关**仅限显示器伴侣 App 遥控器手动开启**（无任何远程开启通道）；电脑端「设置 → TV 专区」单开关可折叠卡片，关闭即彻底断联、零后台占用；按下静音 `< 20ms` 立即清空本地输出并通知电视端释放录音硬件。
+- **便捷开关麦与状态反馈**：记忆上次开关麦状态，支持可选**固定到主面板快捷页**、可选**全局静音快捷键**（macOS 免辅助功能权限）与 HUD 提示；开启功能后 Windows 托盘与 macOS 菜单栏显示器图标右下角自动显示 **绿点（收音中）** / **红点（已静音）**，Windows 托盘右键支持快捷静音/开麦。
+- **增益校准、软限幅防爆音与智能重连**：支持 `0 ~ +48 dB` 软件增益 + **3 秒本地测音一键校准**，内置 `tanh` 软限幅防爆音；单设备租约防多端互踢（支持手动「接管麦克风」）；断连按 3 分钟指数退避后自动休眠零打扰，支持手动「重试」。
+- **不限虚拟声卡驱动**：支持任意虚拟声卡驱动（Windows 推荐免费 [VB-CABLE](https://vb-audio.com/Cable/)，macOS 推荐开源 [BlackHole 2ch](https://existential.audio/blackhole/)，同样兼容 VoiceMeeter / Loopback 等），自动枚举完整设备名并将虚拟声卡置顶。
 
 ---
 
@@ -188,6 +195,14 @@ macOS 通用包采用免费持久自签名证书（未经 Apple 付费公证）�
 2. **Windows HDR / 自动色彩管理（ACM）变化**：切换 FreeSync / 320Hz 会触发 EDID 变更重连，Windows 会按 EDID 分别记忆色彩开关。Windows 端 GProControl 已在切模/应用预设后自动保持切换前的系统色彩状态（`SDR` / `SDR ACM` / `HDR`）或按预设同步到新 EDID。
 </details>
 
+<details>
+<summary><b>Q7：如何使用「显示器远场麦克风」？需要安装什么虚拟声卡？</b></summary>
+
+1. 确保显示器伴侣 App 已升级至 `v1.5.1+`，用遥控器打开显示器端 **GProControl 伴侣服务**，手动开启 **「麦克风推流」** 并授予录音权限。
+2. 在电脑端安装任意一款虚拟声卡驱动（Windows 推荐免费 [VB-CABLE](https://vb-audio.com/Cable/)，macOS 推荐开源 [BlackHole 2ch](https://existential.audio/blackhole/)，也支持 VoiceMeeter / Loopback 等其他驱动）。
+3. 打开电脑端 **「设置 → TV 专区 → 显示器远场麦克风」**，打开开关并确认虚拟声卡已就绪（首次使用建议点一次 **「3 秒校准」**），最后在会议/语音软件的麦克风输入中选择对应的虚拟麦克风（如 VB-CABLE 选 `CABLE Output`，BlackHole 选 `BlackHole 2ch`）即可。
+</details>
+
 ---
 
 ## 开发者构建指南
@@ -199,12 +214,12 @@ macOS 通用包采用免费持久自签名证书（未经 Apple 付费公证）�
 ```text
 MiMonitorTool/
 ├─ Assets/                         # 设备端运行 JAR
-├─ docs/images/                    # README 界面截图（已清理元数据）
+├─ docs/                           # 设计说明与 README 界面截图
 ├─ web/                            # 手机/平板局域网 WebUI（Vue 3 + TypeScript + Tailwind）
 ├─ android/                        # 显示器端伴侣 APK（纯 Java，零第三方依赖，内嵌 web/dist）
 ├─ windows/                        # Windows 原生 C++/WinRT + WinUI 3 应用（x64）
 ├─ macos/                          # macOS 原生 SwiftUI + AppKit 菜单栏应用（Universal arm64 + x86_64）
-│  ├─ Sources/Core/                # MonitorTypes / Config / Protocol / PresetEngine / LanClient / BleClient / Adb / Device
+│  ├─ Sources/Core/                # MonitorTypes / Config / Protocol / PresetEngine / LanClient / BleClient / MicClient / Adb / Device
 │  ├─ Sources/App/                 # GProControlApp / AppState / Theme / PanelContent / SettingsView / RemotePanel / PresetHotkeyManager
 │  ├─ Tests/main.swift             # macOS Core Swift 单元测试
 │  └─ build.sh & test.sh           # Universal Binary 编译与测试脚本

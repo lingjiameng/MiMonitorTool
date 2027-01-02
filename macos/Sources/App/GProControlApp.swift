@@ -20,15 +20,68 @@ struct GProControlApp: App {
         MenuBarExtra {
             PanelContent(state: state)
         } label: {
-            if state.adbMissing {
+            if state.micEnabled {
+                let symbol = state.adbMissing
+                    ? "exclamationmark.circle"
+                    : ((!state.configured || state.online) ? "display" : "display.trianglebadge.exclamationmark")
+                let live = state.micStreaming && !state.micMuted
+                Image(nsImage: Self.menuBarMicImage(symbolName: symbol, live: live))
+                    .renderingMode(.original)
+            } else if state.adbMissing {
                 Image(systemName: "exclamationmark.circle")
-            } else if !state.configured {
-                Image(systemName: "questionmark.circle")
+            } else if !state.configured || state.online {
+                Image(systemName: "display")
             } else {
-                Image(systemName: state.online ? "display" : "display.trianglebadge.exclamationmark")
+                Image(systemName: "display.trianglebadge.exclamationmark")
             }
         }
         .menuBarExtraStyle(.window)
+    }
+
+    private static func menuBarMicImage(symbolName: String, live: Bool) -> NSImage {
+        let size = NSSize(width: 20, height: 18)
+        let img = NSImage(size: size, flipped: false) { rect in
+            let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
+                .applying(NSImage.SymbolConfiguration(paletteColors: [NSColor.labelColor]))
+            if let base = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
+                .withSymbolConfiguration(config) {
+                let baseSize = base.size
+                let drawRect = NSRect(
+                    x: (rect.width - baseSize.width) * 0.5,
+                    y: (rect.height - baseSize.height) * 0.5,
+                    width: baseSize.width,
+                    height: baseSize.height
+                )
+                base.draw(in: drawRect)
+            }
+
+            // Bottom-right indicator dot with transparent cutout ring
+            let cx = rect.width - 4.2
+            let cy: CGFloat = 4.2
+            let cutoutR: CGFloat = 3.6
+            let dotR: CGFloat = 2.6
+
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current?.compositingOperation = .clear
+            NSColor.clear.setFill()
+            NSBezierPath(ovalIn: NSRect(
+                x: cx - cutoutR, y: cy - cutoutR,
+                width: cutoutR * 2, height: cutoutR * 2
+            )).fill()
+            NSGraphicsContext.restoreGraphicsState()
+
+            let dotColor = live
+                ? NSColor(srgbRed: 0x22 / 255.0, green: 0xC5 / 255.0, blue: 0x5E / 255.0, alpha: 1.0)
+                : NSColor(srgbRed: 0xEF / 255.0, green: 0x44 / 255.0, blue: 0x44 / 255.0, alpha: 1.0)
+            dotColor.setFill()
+            NSBezierPath(ovalIn: NSRect(
+                x: cx - dotR, y: cy - dotR,
+                width: dotR * 2, height: dotR * 2
+            )).fill()
+            return true
+        }
+        img.isTemplate = false
+        return img
     }
 }
 

@@ -49,6 +49,20 @@ final class AppState: ObservableObject {
     @Published var tvApkStatus = ""
     @Published var tvApkStatusIsError = false
 
+    // Independent far-field microphone streaming state
+    @Published var micEnabled = Config.micStreamEnabled
+    @Published var micStreaming = false
+    @Published var micMuted = Config.micStreamMuted
+    @Published var micBusy = false
+    @Published var micRetryPaused = false
+    @Published var micPinQuick = Config.micStreamPinQuick
+    @Published var micGainDb = MicAudioDSP.gainPercentToDb(Config.micStreamGainPercent)
+    @Published var micDevice = Config.micStreamDevice
+    @Published var micStatus = "已关闭"
+    @Published var micCalibrating = false
+    @Published var micCalibMessage = ""
+    @Published var micOutputDevices: [MicOutputDevice] = []
+
     var currentVersion: String {
         if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !v.isEmpty {
             return v
@@ -65,6 +79,7 @@ final class AppState: ObservableObject {
 
     private let lanClient = LanClient()
     private let bleClient = BleClient()
+    private var micClient: MicClient?
     private let presetStore = PresetStore()
     private let hotkeyManager = PresetHotkeyManager()
     private let volumeInterceptor = VolumeKeyInterceptor()
@@ -108,6 +123,10 @@ final class AppState: ObservableObject {
         hotkeyManager.onTrigger = { [weak self] presetId in
             Task { @MainActor in
                 guard let self else { return }
+                if presetId == "__toggle_mic_mute__" {
+                    self.toggleMicMute()
+                    return
+                }
                 guard self.online else {
                     self.hud.show(title: "无法切换预设", subtitle: "显示器未连接")
                     return
@@ -115,7 +134,7 @@ final class AppState: ObservableObject {
                 self.applyPreset(id: presetId)
             }
         }
-        hotkeyManager.sync(presets: presets)
+        syncHotkeys()
 
         lanClient.onStatus = { [weak self] status in
             Task { @MainActor in self?.handleTransportStatus(status, isLan: true) }
@@ -167,6 +186,14 @@ final class AppState: ObservableObject {
                 self.checkForUpdates(manual: false)
             }
         }
+
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.stopMicClient() }
+        }
     }
 
     var statusSummary: String {
@@ -210,6 +237,8 @@ final class AppState: ObservableObject {
     func reloadSettings() {
         updateResolvedModel()
         pollHostDisplay()
+        syncMicClient()
+        syncHotkeys()
     }
 
     func reconnect() {
@@ -245,6 +274,8 @@ final class AppState: ObservableObject {
                 adbMissing = false
             }
         }
+        syncMicClient()
+        syncHotkeys()
     }
 
     func refresh(full: Bool) {
@@ -825,7 +856,7 @@ final class AppState: ObservableObject {
         presets = presetStore.presets
         presetsAreUnsavedDefaults = false
         presetStore.save(to: Config.presetsFileURL())
-        hotkeyManager.sync(presets: presets)
+        syncHotkeys()
     }
 
     func updatePresetOptions(id: String, options: PresetOptions) {
@@ -854,7 +885,7 @@ final class AppState: ObservableObject {
             activePresetId = presetStore.activePresetId
             presetsAreUnsavedDefaults = false
             presetStore.save(to: Config.presetsFileURL())
-            hotkeyManager.sync(presets: presets)
+            syncHotkeys()
         }
         return result
     }
@@ -866,7 +897,7 @@ final class AppState: ObservableObject {
             activePresetId = presetStore.activePresetId
             presetsAreUnsavedDefaults = false
             presetStore.save(to: Config.presetsFileURL())
-            hotkeyManager.sync(presets: presets)
+            syncHotkeys()
         }
         return result
     }
@@ -877,7 +908,161 @@ final class AppState: ObservableObject {
         activePresetId = presetStore.activePresetId
         presetsAreUnsavedDefaults = false
         presetStore.save(to: Config.presetsFileURL())
-        hotkeyManager.sync(presets: presets)
+        syncHotkeys()
+    }
+
+    // MARK: - Independent Far-Field Microphone Streaming (L2/L3)
+
+    func syncHotkeys() {
+        var extra: [(id: String, binding: HotkeyBinding)] = []
+        if Config.micStreamEnabled {
+            let mod = Config.micStreamHotkeyMod
+            let vk = Config.micStreamHotkeyVk
+            if mod != 0 && vk != 0 {
+                extra.append(("__toggle_mic_mute__", HotkeyBinding(modifiers: mod, vk: vk)))
+            }
+        }
+        hotkeyManager.sync(presets: presets, extra: extra)
+    }
+
+    func refreshMicOutputDevices() {
+        micOutputDevices = MicDeviceDiscovery.listOutputDevices()
+    }
+
+    func setMicEnabled(_ enabled: Bool) {
+        Config.micStreamEnabled = enabled
+        micEnabled = enabled
+        syncMicClient()
+        syncHotkeys()
+    }
+
+    func setMicPinQuick(_ pin: Bool) {
+        Config.micStreamPinQuick = pin
+        micPinQuick = pin
+    }
+
+    func setMicGainDb(_ db: Int) {
+        let clamped = min(max(db, 0), MicAudioDSP.maxGainDb)
+        let pct = MicAudioDSP.gainDbToPercent(clamped)
+        Config.micStreamGainPercent = pct
+        micGainDb = clamped
+        micClient?.setGain(Float(pct) / 100.0)
+    }
+
+    func setMicDevice(_ name: String) {
+        Config.micStreamDevice = name
+        micDevice = Config.micStreamDevice
+        syncMicClient()
+    }
+
+    func setMicHotkey(modifiers: UInt32, vk: UInt32) {
+        Config.micStreamHotkeyMod = modifiers
+        Config.micStreamHotkeyVk = vk
+        syncHotkeys()
+    }
+
+    func toggleMicMute() {
+        guard Config.micStreamEnabled else { return }
+        let nextMuted = !Config.micStreamMuted
+        Config.micStreamMuted = nextMuted
+        micMuted = nextMuted
+        micClient?.setMuted(nextMuted)
+        if nextMuted {
+            hud.show(title: "显示器麦克风 · 已静音", subtitle: "电视端已停止录音，按快捷键可随时开麦")
+        } else {
+            hud.show(title: "显示器麦克风 · 已开麦", subtitle: "正在恢复显示器麦克风收音")
+        }
+    }
+
+    func forceTakeoverMic() {
+        guard Config.micStreamEnabled, let client = micClient else { return }
+        micBusy = false
+        micRetryPaused = false
+        micStatus = "正在接管显示器麦克风..."
+        client.forceTakeover()
+    }
+
+    func retryMic() {
+        guard Config.micStreamEnabled, let client = micClient else { return }
+        micBusy = false
+        micRetryPaused = false
+        micStatus = "正在连接显示器麦克风..."
+        client.retry()
+    }
+
+    func startMicCalibration() {
+        guard Config.micStreamEnabled, let client = micClient else { return }
+        if Config.micStreamMuted {
+            Config.micStreamMuted = false
+            micMuted = false
+        }
+        micCalibrating = true
+        micCalibMessage = "校准中（3 秒）：请按平时坐姿正常说一句话…"
+        client.startCalibration()
+    }
+
+    func stopMicClient() {
+        micClient?.stop()
+        micClient = nil
+    }
+
+    func syncMicClient() {
+        let enabled = Config.micStreamEnabled
+        micEnabled = enabled
+        micMuted = Config.micStreamMuted
+        micPinQuick = Config.micStreamPinQuick
+        micGainDb = MicAudioDSP.gainPercentToDb(Config.micStreamGainPercent)
+        micDevice = Config.micStreamDevice
+
+        if !enabled {
+            if let client = micClient {
+                client.stop()
+                micClient = nil
+            }
+            micStatus = "已关闭"
+            micStreaming = false
+            micBusy = false
+            micRetryPaused = false
+            micCalibrating = false
+            micCalibMessage = ""
+            return
+        }
+
+        if micClient == nil {
+            let client = MicClient()
+            client.onStatus = { [weak self] info in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.micStatus = info.text
+                    self.micStreaming = info.streaming
+                    self.micBusy = info.busy
+                    self.micRetryPaused = info.retryPaused
+                }
+            }
+            client.onCalibration = { [weak self] res in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.micCalibrating = false
+                    self.micCalibMessage = res.message
+                    if res.ok {
+                        self.setMicGainDb(res.recommendedDb)
+                    }
+                }
+            }
+            micClient = client
+        }
+
+        let hostPort = Config.lanAddress ?? ""
+        let gain = Float(Config.micStreamGainPercent) / 100.0
+        micClient?.configure(
+            enabled: true,
+            hostPort: hostPort,
+            token: Config.bleToken,
+            clientId: Config.micStreamClientId,
+            gain: gain,
+            muted: Config.micStreamMuted,
+            deviceName: Config.micStreamDevice
+        )
     }
 
     // MARK: - TV Zone (ADB Maintenance: 4K UI & Third-Party APK)

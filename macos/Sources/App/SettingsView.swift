@@ -31,6 +31,8 @@ struct SettingsView: View {
     // TV Zone state
     @State private var isDropTargeted: Bool = false
     @State private var pending4kAction: Bool? = nil // true = enable 4K, false = reset 1080p
+    @State private var micHkMod: Int = Int(Config.micStreamHotkeyMod)
+    @State private var micHkVk: Int = Int(Config.micStreamHotkeyVk)
 
     private let panes: [GProSettingsPaneItem] = [
         GProSettingsPaneItem(id: 0, title: "连接设置", icon: "wifi"),
@@ -1329,6 +1331,192 @@ struct SettingsView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(state.tvApkStatusIsError ? .red : .green)
                 }
+            }
+
+            // Section C: Far-Field Microphone Streaming (Independent Module)
+            micZoneCard
+        }
+        .onAppear {
+            state.refreshMicOutputDevices()
+            micHkMod = Int(Config.micStreamHotkeyMod)
+            micHkVk = Int(Config.micStreamHotkeyVk)
+        }
+    }
+
+    private var micZoneCard: some View {
+        GProGroupBox {
+            HStack(spacing: 8) {
+                Text("显示器远场麦克风")
+                    .font(.system(size: 13.5, weight: .semibold))
+                Text("独立模块")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(GProTheme.subtleFill))
+                Spacer()
+                Toggle("", isOn: Binding(
+                    get: { state.micEnabled },
+                    set: { enabled in
+                        state.setMicEnabled(enabled)
+                        if enabled { state.refreshMicOutputDevices() }
+                    }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+            }
+
+            Text("将显示器内置 4 麦阵列以虚拟麦克风形式接入本机（需先在显示器伴侣 App 手动开启「麦克风推流」）。关闭本开关时完全断联、零后台占用。")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+
+            if state.micEnabled {
+                Divider().opacity(0.45)
+
+                // Row 1: Live status + dynamic Takeover/Retry + Mute
+                HStack(spacing: 8) {
+                    Text("状态：\(state.micStatus)")
+                        .font(.system(size: 12))
+                        .foregroundStyle(state.micStreaming && !state.micMuted ? .green : .secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if state.micBusy {
+                        Button("接管麦克风") {
+                            state.forceTakeoverMic()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    } else if state.micRetryPaused {
+                        Button("重试") {
+                            state.retryMic()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+
+                    Button(state.micMuted ? "开麦" : "静音") {
+                        state.toggleMicMute()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(state.micBusy || state.micCalibrating)
+                }
+
+                // Row 2: Software gain (0..+48 dB) + 3-second calibration
+                HStack(spacing: 8) {
+                    Text("软件增益")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    Slider(
+                        value: Binding(
+                            get: { Double(state.micGainDb) },
+                            set: { state.setMicGainDb(Int($0.rounded())) }
+                        ),
+                        in: 0...48,
+                        step: 1
+                    )
+                    .help("软件增益 0 ~ +48 dB，内置软限幅防爆音")
+                    Text("+\(state.micGainDb) dB")
+                        .font(.system(size: 12).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(width: 48, alignment: .trailing)
+                    Button(state.micCalibrating ? "校准中…" : "3 秒校准") {
+                        state.startMicCalibration()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(state.micBusy || state.micCalibrating)
+                }
+
+                if !state.micCalibMessage.isEmpty {
+                    Text(state.micCalibMessage)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+
+                // Row 3: Output audio device picker (CoreAudio) + Refresh
+                HStack(spacing: 8) {
+                    Text("输出设备")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    Picker("", selection: Binding(
+                        get: { state.micDevice },
+                        set: { state.setMicDevice($0) }
+                    )) {
+                        let names = state.micOutputDevices.map(\.name)
+                        if !names.contains(where: { $0.caseInsensitiveCompare(state.micDevice) == .orderedSame }) {
+                            Text("\(state.micDevice)（未检测到）").tag(state.micDevice)
+                        }
+                        ForEach(state.micOutputDevices) { dev in
+                            Text(dev.isVirtual ? "\(dev.name) [虚拟声卡]" : dev.name).tag(dev.name)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity)
+
+                    Button("刷新") {
+                        state.refreshMicOutputDevices()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+
+                let hasVirtual = state.micOutputDevices.contains(where: \.isVirtual)
+                HStack(spacing: 6) {
+                    Text(hasVirtual
+                         ? "已检测到虚拟声卡，请在会议/语音软件中选择对应的虚拟麦克风作为输入设备。"
+                         : "未检测到虚拟声卡，请安装开源 BlackHole 2ch 后点击「刷新」。")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(hasVirtual ? Color.secondary : Color.orange)
+                    if !hasVirtual, let url = URL(string: "https://existential.audio/blackhole/") {
+                        Link("下载 BlackHole", destination: url)
+                            .font(.system(size: 11.5))
+                    }
+                }
+
+                // Row 4: Pin to quick panel + optional global mute hotkey
+                HStack(spacing: 10) {
+                    Toggle("固定到快捷页", isOn: Binding(
+                        get: { state.micPinQuick },
+                        set: { state.setMicPinQuick($0) }
+                    ))
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 12))
+
+                    Spacer()
+
+                    Text("静音快捷键")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    Picker("", selection: $micHkMod) {
+                        ForEach(PresetHotkeyHelper.modifierOptions, id: \.0) { opt in
+                            Text(opt.1).tag(opt.0)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 135)
+                    .onChange(of: micHkMod) { newVal in
+                        let vk = newVal == 0 ? 0 : micHkVk
+                        if newVal == 0 { micHkVk = 0 }
+                        state.setMicHotkey(modifiers: UInt32(max(0, newVal)), vk: UInt32(max(0, vk)))
+                    }
+
+                    Picker("", selection: $micHkVk) {
+                        ForEach(PresetHotkeyHelper.keyOptions, id: \.0) { opt in
+                            Text(opt.1).tag(opt.0)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 68)
+                    .disabled(micHkMod == 0)
+                    .onChange(of: micHkVk) { newVal in
+                        state.setMicHotkey(modifiers: UInt32(max(0, micHkMod)), vk: UInt32(max(0, newVal)))
+                    }
+                }
+
+                Text("内置软限幅防爆音（峰值封顶 -0.18 dBFS），大增益下也不会刺耳削波。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
             }
         }
     }

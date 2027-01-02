@@ -12,6 +12,7 @@ swiftc -swift-version 5 \
   macos/Sources/Core/PresetEngine.swift \
   macos/Sources/Core/VolumeControl.swift \
   macos/Sources/Core/UpdateChecker.swift \
+  macos/Sources/Core/MicClient.swift \
   macos/Tests/main.swift \
   -o "$TMP_BIN"
 

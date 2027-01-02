@@ -613,4 +613,37 @@ do {
     check(legacyErr != nil && !legacyErr!.ok && legacyErr!.error == "unauthorized", "macOS keeps legacy error key compatibility")
 }
 
+// MARK: - Far-Field Mic DSP, Framing & Virtual Device Classification
+do {
+    check(MicAudioDSP.gainPercentToDb(100) == 0, "100% -> 0 dB")
+    check(MicAudioDSP.gainPercentToDb(1600) == 24, "1600% -> +24 dB")
+    check(MicAudioDSP.gainPercentToDb(25119) == 48, "25119% -> +48 dB")
+    check(MicAudioDSP.gainPercentToDb(99999) == 48, "gainPercentToDb clamps upper bound to +48 dB")
+    check(MicAudioDSP.gainDbToPercent(0) == 100, "0 dB -> 100%")
+    check(MicAudioDSP.gainDbToPercent(48) == 25119, "+48 dB -> 25119%")
+    check(MicAudioDSP.gainDbToPercent(99) == 25119, "gainDbToPercent clamps to 25119%")
+
+    // Soft-limiter preserves low-level linearity and caps extreme overdrive below +/-0.985 FS
+    let linear = MicAudioDSP.applyGainAndSoftLimit(1000, gain: 2.0)
+    check(abs(Int(linear) - 2000) <= 2, "soft-limiter linear below knee")
+    let loudPos = MicAudioDSP.applyGainAndSoftLimit(16000, gain: 252.0)
+    let loudNeg = MicAudioDSP.applyGainAndSoftLimit(-16000, gain: 252.0)
+    check(loudPos > 30000 && loudPos <= 32200, "soft-limiter caps positive peaks within ~0.98 FS")
+    check(loudNeg < -30000 && loudNeg >= -32200, "soft-limiter caps negative peaks within ~0.98 FS")
+
+    // 4-byte framing encode/decode
+    let pauseFrame = MicAudioDSP.encodeControlFrame(type: MicAudioDSP.cmdPause)
+    check(pauseFrame == [0x10, 0x00, 0x00, 0x00], "PAUSE control frame encoding")
+    if let decoded = MicAudioDSP.decodeFrameHeader([0x01, 0x00, 0x0F, 0xA0]) {
+        check(decoded.type == MicAudioDSP.frameTypePcm && decoded.length == 4000, "4-byte PCM header decoding")
+    } else {
+        check(false, "decodeFrameHeader failed")
+    }
+
+    // Virtual audio device classification
+    check(MicDeviceDiscovery.isVirtualName("BlackHole 2ch"), "BlackHole 2ch detected as virtual")
+    check(MicDeviceDiscovery.isVirtualName("VB-Cable"), "VB-Cable detected as virtual")
+    check(!MicDeviceDiscovery.isVirtualName("MacBook Pro Speakers"), "Built-in speakers not virtual")
+}
+
 print("ALL MACOS CORE TESTS PASSED (\(passed) assertions)")

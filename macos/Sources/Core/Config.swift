@@ -129,6 +129,74 @@ enum Config {
         }
     }
 
+    // Independent far-field microphone streaming settings (L2/L3)
+    private static let micStreamEnabledKey = "GProControl.micStreamEnabled"
+    private static let micStreamMutedKey = "GProControl.micStreamMuted"
+    private static let micStreamGainPercentKey = "GProControl.micStreamGainPercent"
+    private static let micStreamDeviceKey = "GProControl.micStreamDevice"
+    private static let micStreamClientIdKey = "GProControl.micStreamClientId"
+    private static let micStreamPinQuickKey = "GProControl.micStreamPinQuick"
+    private static let micStreamHotkeyModKey = "GProControl.micStreamHotkeyMod"
+    private static let micStreamHotkeyVkKey = "GProControl.micStreamHotkeyVk"
+
+    static var micStreamEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: micStreamEnabledKey) }
+        set { UserDefaults.standard.set(newValue, forKey: micStreamEnabledKey) }
+    }
+
+    static var micStreamMuted: Bool {
+        get { UserDefaults.standard.bool(forKey: micStreamMutedKey) }
+        set { UserDefaults.standard.set(newValue, forKey: micStreamMutedKey) }
+    }
+
+    /// Gain percentage in [100, 25119] corresponding to 0..+48 dB. Default 1600 (~+24 dB).
+    static var micStreamGainPercent: Int {
+        get {
+            if let num = UserDefaults.standard.object(forKey: micStreamGainPercentKey) as? NSNumber {
+                return min(max(num.intValue, 100), 25119)
+            }
+            return 1600
+        }
+        set {
+            UserDefaults.standard.set(min(max(newValue, 100), 25119), forKey: micStreamGainPercentKey)
+        }
+    }
+
+    static var micStreamDevice: String {
+        get {
+            let v = UserDefaults.standard.string(forKey: micStreamDeviceKey) ?? ""
+            return v.isEmpty ? "BlackHole 2ch" : v
+        }
+        set {
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            UserDefaults.standard.set(trimmed.isEmpty ? "BlackHole 2ch" : trimmed, forKey: micStreamDeviceKey)
+        }
+    }
+
+    static var micStreamClientId: String {
+        if let existing = UserDefaults.standard.string(forKey: micStreamClientIdKey), !existing.isEmpty {
+            return existing
+        }
+        let generated = "mac-" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12).lowercased()
+        UserDefaults.standard.set(generated, forKey: micStreamClientIdKey)
+        return generated
+    }
+
+    static var micStreamPinQuick: Bool {
+        get { UserDefaults.standard.bool(forKey: micStreamPinQuickKey) }
+        set { UserDefaults.standard.set(newValue, forKey: micStreamPinQuickKey) }
+    }
+
+    static var micStreamHotkeyMod: UInt32 {
+        get { UInt32(max(0, UserDefaults.standard.integer(forKey: micStreamHotkeyModKey))) }
+        set { UserDefaults.standard.set(Int(newValue), forKey: micStreamHotkeyModKey) }
+    }
+
+    static var micStreamHotkeyVk: UInt32 {
+        get { UInt32(max(0, UserDefaults.standard.integer(forKey: micStreamHotkeyVkKey))) }
+        set { UserDefaults.standard.set(Int(newValue), forKey: micStreamHotkeyVkKey) }
+    }
+
     static func appSupportDirectory() -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")

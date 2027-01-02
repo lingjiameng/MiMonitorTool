@@ -242,6 +242,31 @@ struct PanelContent: View {
                         .frame(width: 34, alignment: .trailing)
                 }
             }
+
+            if state.micEnabled && state.micPinQuick {
+                Divider().opacity(0.4)
+                HStack(spacing: 10) {
+                    Image(systemName: state.micMuted ? "mic.slash" : "mic.fill")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(state.micStreaming && !state.micMuted ? Color.green : (state.micMuted ? Color.red : Color.secondary))
+                        .frame(width: 20)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("显示器麦克风")
+                            .font(.system(size: 12.5, weight: .medium))
+                        Text(state.micStatus)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Button(state.micMuted ? "开麦" : "静音") {
+                        state.toggleMicMute()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(state.micBusy || state.micCalibrating)
+                }
+            }
         }
     }
 

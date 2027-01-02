@@ -194,19 +194,18 @@ final class PresetHotkeyManager {
         idToPresetId.removeAll()
     }
 
-    func sync(presets: [PresetGroup]) {
+    func sync(presets: [PresetGroup], extra: [(id: String, binding: HotkeyBinding)] = []) {
         unregisterAll()
         var nextId: UInt32 = 1
         var seenCombos = Set<UInt64>()
 
-        for preset in presets {
-            guard let hk = preset.hotkey,
-                  let keyCode = PresetHotkeyHelper.carbonKeyCode(from: hk.vk) else { continue }
+        func register(id: String, hk: HotkeyBinding) {
+            guard let keyCode = PresetHotkeyHelper.carbonKeyCode(from: hk.vk) else { return }
             let mods = PresetHotkeyHelper.carbonModifiers(from: hk.modifiers)
-            guard mods != 0 else { continue }
+            guard mods != 0 else { return }
 
             let comboKey = (UInt64(mods) << 32) | UInt64(keyCode)
-            guard seenCombos.insert(comboKey).inserted else { continue }
+            guard seenCombos.insert(comboKey).inserted else { return }
 
             var ref: EventHotKeyRef?
             let hkId = EventHotKeyID(signature: kGProHotKeySignature, id: nextId)
@@ -220,9 +219,18 @@ final class PresetHotkeyManager {
             )
             if status == noErr, let ref {
                 hotKeyRefs.append(ref)
-                idToPresetId[nextId] = preset.id
+                idToPresetId[nextId] = id
                 nextId += 1
             }
+        }
+
+        for preset in presets {
+            if let hk = preset.hotkey {
+                register(id: preset.id, hk: hk)
+            }
+        }
+        for item in extra {
+            register(id: item.id, hk: item.binding)
         }
     }
 

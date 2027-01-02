@@ -968,9 +968,9 @@ final class AppState: ObservableObject {
         micMuted = nextMuted
         micClient?.setMuted(nextMuted)
         if nextMuted {
-            hud.show(title: "显示器麦克风 · 已静音", subtitle: "电视端已停止录音，按快捷键可随时开麦")
+            hud.show(title: "显示器麦克风 · 已静音", subtitle: "电视端已停止录音，按快捷键可随时开麦", icon: "mic.slash.fill")
         } else {
-            hud.show(title: "显示器麦克风 · 已开麦", subtitle: "正在恢复显示器麦克风收音")
+            hud.show(title: "显示器麦克风 · 已开麦", subtitle: "正在恢复显示器麦克风收音", icon: "mic.fill")
         }
     }
 

@@ -7,15 +7,13 @@ final class VolumeHUD {
     private var lastSize: NSSize = .zero
     private var hideWork: DispatchWorkItem?
 
-    func show(title: String, subtitle: String, progress: Double? = nil, muted: Bool = false) {
-        let content = HudCardView(title: title, subtitle: subtitle, progress: progress, muted: muted)
-        let size = NSSize(width: 240, height: progress != nil ? 76 : 62)
+    func show(title: String, subtitle: String, progress: Double? = nil, muted: Bool = false, icon: String? = nil) {
+        let content = HudCardView(title: title, subtitle: subtitle, progress: progress, muted: muted, icon: icon)
 
         if panel == nil {
             let host = NSHostingView(rootView: content)
-            host.frame = NSRect(origin: .zero, size: size)
             let p = NSPanel(
-                contentRect: NSRect(origin: .zero, size: size),
+                contentRect: NSRect(x: 0, y: 0, width: 240, height: 64),
                 styleMask: [.nonactivatingPanel, .borderless],
                 backing: .buffered,
                 defer: false
@@ -28,15 +26,29 @@ final class VolumeHUD {
             p.collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle]
             p.contentView = host
             hostingView = host
-            lastSize = size
             panel = p
         } else {
             hostingView?.rootView = content
-            if size != lastSize {
-                hostingView?.frame = NSRect(origin: .zero, size: size)
-                panel?.setContentSize(size)
-                lastSize = size
-            }
+        }
+
+        let size: NSSize
+        if progress != nil {
+            size = NSSize(width: 240, height: 76)
+        } else if let host = hostingView {
+            host.frame = NSRect(x: 0, y: 0, width: 380, height: 120)
+            host.layoutSubtreeIfNeeded()
+            let fit = host.fittingSize
+            let w = min(max(ceil(fit.width), 240), 380)
+            let h = max(ceil(fit.height), 56)
+            size = NSSize(width: w, height: h)
+        } else {
+            size = NSSize(width: 300, height: 64)
+        }
+
+        if size != lastSize {
+            hostingView?.frame = NSRect(origin: .zero, size: size)
+            panel?.setContentSize(size)
+            lastSize = size
         }
 
         guard let panel else { return }
@@ -63,25 +75,53 @@ private struct HudCardView: View {
     let subtitle: String
     let progress: Double?
     let muted: Bool
+    let icon: String?
+
+    private var symbolName: String {
+        if let icon, !icon.isEmpty { return icon }
+        if muted { return "speaker.slash.fill" }
+        return progress != nil ? "speaker.wave.2.fill" : "display"
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Image(systemName: muted ? "speaker.slash.fill" : (progress != nil ? "speaker.wave.2.fill" : "display"))
-                    .font(.system(size: 14, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(1)
-                Spacer()
-                if !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
-            }
+        Group {
             if let progress {
-                ProgressView(value: max(0, min(1, progress)))
-                    .progressViewStyle(.linear)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Image(systemName: symbolName)
+                            .font(.system(size: 14, weight: .semibold))
+                        Text(title)
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                        Spacer()
+                        if !subtitle.isEmpty {
+                            Text(subtitle)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    ProgressView(value: max(0, min(1, progress)))
+                        .progressViewStyle(.linear)
+                }
+                .frame(width: 212)
+            } else {
+                HStack(alignment: .center, spacing: 10) {
+                    Image(systemName: symbolName)
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(width: 20)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title)
+                            .font(.system(size: 13, weight: .semibold))
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !subtitle.isEmpty {
+                            Text(subtitle)
+                                .font(.system(size: 11.5, weight: .regular))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .frame(minWidth: 212, maxWidth: 352, alignment: .leading)
             }
         }
         .padding(.horizontal, 14)

@@ -31,9 +31,18 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
+ShowLanguageDialog=no
+LanguageDetectionMethod=uilanguage
+
+#if FileExists(CompilerPath + "Languages\ChineseSimplified.isl")
+  #define ChineseSimplifiedIsl "compiler:Languages\ChineseSimplified.isl"
+#else
+  #define ChineseSimplifiedIsl "Languages\ChineseSimplified.isl"
+#endif
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "chinesesimplified"; MessagesFile: "{#ChineseSimplifiedIsl}"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -46,7 +55,7 @@ Name: "{autoprograms}\GProControl"; Filename: "{app}\GProControl.exe"
 Name: "{autodesktop}\GProControl"; Filename: "{app}\GProControl.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\GProControl.exe"; Description: "Launch GProControl"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\GProControl.exe"; Description: "{cm:LaunchProgram,GProControl}"; Flags: nowait postinstall skipifsilent
 
 [Code]
 procedure StopBundledAdb;

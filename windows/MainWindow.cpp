@@ -501,6 +501,56 @@ StackPanel MainWindow::BuildQuickTab()
     tab.Children().Append(sectionLabel(L"音量"));
     tab.Children().Append(BuildVolumeRow());
 
+    // 显示器远场麦克风快捷开关行（快捷键 Ctrl+Alt+M）
+    Grid micRow;
+    micRow.ColumnSpacing(10);
+    micRow.Margin(Thickness{ 0, 2, 0, 0 });
+    AddColumn(micRow, GridUnitType::Auto, 0);
+    AddColumn(micRow, GridUnitType::Star, 1);
+    AddColumn(micRow, GridUnitType::Auto, 0);
+
+    m_micIcon = FontIcon();
+    m_micIcon.Glyph(L"\uE720");
+    m_micIcon.FontSize(15);
+    m_micIcon.VerticalAlignment(VerticalAlignment::Center);
+    m_secondaryIcons.push_back(m_micIcon);
+    micRow.Children().Append(m_micIcon);
+
+    StackPanel micTextStack;
+    micTextStack.Spacing(1);
+    micTextStack.VerticalAlignment(VerticalAlignment::Center);
+
+    TextBlock micTitle;
+    micTitle.Text(L"显示器麦克风");
+    micTitle.FontSize(12.5);
+    m_primaryTexts.push_back(micTitle);
+    micTextStack.Children().Append(micTitle);
+
+    m_micStatusLabel = TextBlock();
+    m_micStatusLabel.Text(L"已关闭 · Ctrl+Alt+M");
+    m_micStatusLabel.FontSize(11);
+    m_micStatusLabel.TextTrimming(TextTrimming::CharacterEllipsis);
+    m_secondaryTexts.push_back(m_micStatusLabel);
+    micTextStack.Children().Append(m_micStatusLabel);
+
+    Grid::SetColumn(micTextStack, 1);
+    micRow.Children().Append(micTextStack);
+
+    m_micToggleBtn = ToggleButton();
+    m_micToggleBtn.Content(box_value(L"开麦"));
+    m_micToggleBtn.FontSize(12);
+    m_micToggleBtn.MinWidth(74);
+    m_micToggleBtn.Padding(Thickness{ 10, 5, 10, 5 });
+    m_micToggleBtn.CornerRadius(CornerRadius{ 6, 6, 6, 6 });
+    m_micToggleBtn.VerticalAlignment(VerticalAlignment::Center);
+    ToolTipService::SetToolTip(m_micToggleBtn, box_value(L"一键开关显示器远场麦克风（全局快捷键 Ctrl+Alt+M）"));
+    m_micToggleBtn.Click([this](auto const&, auto const&) {
+        if (!m_syncingControls) m_send(TrayProtocol::Command::ToggleMicStream, 0);
+    });
+    Grid::SetColumn(m_micToggleBtn, 2);
+    micRow.Children().Append(m_micToggleBtn);
+    tab.Children().Append(micRow);
+
     return tab;
 }
 
@@ -1495,6 +1545,29 @@ void MainWindow::UpdateQuickControls()
     if (m_backlightSlider) m_backlightSlider.IsEnabled(online);
     if (m_volumeSlider) m_volumeSlider.IsEnabled(online);
     if (m_muteButton) m_muteButton.IsEnabled(online);
+
+    if (m_micToggleBtn)
+    {
+        bool canMic = m_state.lan && m_state.configured;
+        m_micToggleBtn.IsEnabled(canMic);
+        m_micToggleBtn.IsChecked(m_state.micEnabled);
+        m_micToggleBtn.Content(box_value(
+            m_state.micEnabled ? (m_state.micStreaming ? L"已开麦" : L"连接中") : L"开麦"));
+    }
+    if (m_micStatusLabel)
+    {
+        std::wstring st(m_state.micStatus);
+        if (!m_state.lan || !m_state.configured)
+            m_micStatusLabel.Text(L"需先启用局域网直连");
+        else if (!m_state.micEnabled)
+            m_micStatusLabel.Text(L"已关闭 · Ctrl+Alt+M");
+        else
+            m_micStatusLabel.Text(hstring(st.empty() ? L"正在连接…" : st));
+    }
+    if (m_micIcon)
+    {
+        m_micIcon.Foreground(Ui::Brush(m_state.micStreaming ? m_palette.Online : m_palette.SecondaryText));
+    }
 }
 
 void MainWindow::UpdatePictureControls()

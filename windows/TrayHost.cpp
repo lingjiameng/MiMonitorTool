@@ -164,6 +164,7 @@ namespace
             {
                 auto action = host.hotkeys.ResolveAction(static_cast<int>(w));
                 if (action == "__cycle__") host.state->CyclePreset();
+                else if (action == "__toggle_mic__") host.state->ToggleMicStream();
                 else if (!action.empty()) host.state->ApplyPresetById(action, true);
                 return 0;
             }
@@ -352,6 +353,7 @@ namespace
                 state->ReloadSettings();
                 SyncSystemBrightnessListener();
                 break;
+            case Command::ToggleMicStream: state->ToggleMicStream(); break;
             case Command::CheckForUpdates: state->CheckForUpdates(value != 0); break;
             case Command::IgnoreUpdate: state->IgnoreAvailableUpdate(); break;
             case Command::Exit: PostQuitMessage(0); break;

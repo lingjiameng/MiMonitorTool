@@ -116,6 +116,7 @@ TrayProtocol::Snapshot AppState::Snapshot() const
     wcsncpy_s(snap.latestVersion, Config::Utf8ToWide(m_latestVersion).c_str(), _TRUNCATE);
     wcsncpy_s(snap.updateUrl, m_updateUrl.c_str(), _TRUNCATE);
     wcsncpy_s(snap.updateMessage, m_updateMessage.c_str(), _TRUNCATE);
+    snap.micEnabled = Config::MicStreamEnabled();
     snap.micStreaming = m_micStreaming;
     wcsncpy_s(snap.micStatus, m_micStatus.c_str(), _TRUNCATE);
     return snap;
@@ -256,6 +257,7 @@ void AppState::SyncMicClient()
         }
         m_micStatus = L"已关闭";
         m_micStreaming = false;
+        UpdateMicTallyLight(false);
         return;
     }
 
@@ -270,6 +272,7 @@ void AppState::SyncMicClient()
                     {
                         s->m_micStatus = status;
                         s->m_micStreaming = streaming;
+                        s->UpdateMicTallyLight(streaming);
                         s->Notify();
                     }
                 });
@@ -280,6 +283,62 @@ void AppState::SyncMicClient()
     std::wstring hostPort = Config::LanAddress().value_or(L"");
     float gain = static_cast<float>(Config::MicStreamGainPercent()) / 100.0f;
     m_micClient->Configure(true, hostPort, Config::BleToken(), gain, Config::MicStreamDevice());
+    UpdateMicTallyLight(m_micStreaming);
+}
+
+void AppState::ToggleMicStream()
+{
+    bool next = !Config::MicStreamEnabled();
+    if (next)
+    {
+        auto lanAddr = Config::LanAddress();
+        if (!m_lan || !lanAddr || lanAddr->empty())
+        {
+            ShowActionHud(L"显示器麦克风 · 无法开启", L"请先切换到局域网模式并配置显示器 IP");
+            return;
+        }
+    }
+    Config::SetMicStreamEnabled(next);
+    SyncMicClient();
+    if (next)
+    {
+        int pct = Config::MicStreamGainPercent();
+        int db = static_cast<int>(std::lround(20.0 * std::log10(std::max(0.25, pct / 100.0))));
+        std::wstring gainText = (db >= 0 ? L"+" : L"") + std::to_wstring(db) + L" dB";
+        ShowActionHud(L"显示器麦克风 · 已开启", L"软件增益 " + gainText + L"（快捷键 Ctrl+Alt+M）");
+    }
+    else
+    {
+        ShowActionHud(L"显示器麦克风 · 已关闭", L"已断开局域网推流并释放麦克风");
+    }
+    Notify();
+}
+
+void AppState::UpdateMicTallyLight(bool active)
+{
+    bool want = active && Config::MicStreamTallyLight() && !m_capabilities.hasBackRgbLight && m_online;
+    if (want && !m_micTallyActive)
+    {
+        m_micTallySavedLight = SavedScreenLight{
+            m_monitor.lightMode,
+            m_monitor.lightBrightness,
+            m_monitor.lightTemp,
+            m_monitor.lightColor
+        };
+        m_micTallyActive = true;
+        // 切换底部屏幕灯为柔和纯色绿灯作为开麦指示灯（mode=2 纯色，brightness=6，color=2 绿）
+        SetScreenLight(2, 6, 1, 2);
+    }
+    else if (!want && m_micTallyActive)
+    {
+        m_micTallyActive = false;
+        if (m_micTallySavedLight && m_online)
+        {
+            auto saved = *m_micTallySavedLight;
+            SetScreenLight(saved.mode, saved.brightness, saved.temp, saved.color);
+        }
+        m_micTallySavedLight.reset();
+    }
 }
 
 void AppState::ReloadSettings()

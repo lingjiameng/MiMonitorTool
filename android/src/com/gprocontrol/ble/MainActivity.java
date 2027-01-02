@@ -504,6 +504,14 @@ public final class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_MIC_PERMISSION) {
+            if (!BleControlService.hasRecordAudioPermission(this)) {
+                Toast.makeText(this, "未授予录音权限，麦克风推流不可用", Toast.LENGTH_LONG).show();
+            }
+            BleControlService.requestCheck(this);
+            refreshUi();
+            return;
+        }
         if (requestCode != REQUEST_PERMISSIONS) return;
         if (BleControlService.hasBluetoothPermissions(this)) {
             BleControlService.requestCheck(this);

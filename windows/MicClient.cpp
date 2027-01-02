@@ -578,9 +578,9 @@ namespace Mic
             std::string hostNameUtf8 = LocalHostNameUtf8();
 
             Log::Line(L"MicClient started for " + hp);
-            // Backoff schedule totaling 180s (3 min) before pausing auto-reconnect.
-            constexpr int kRetryDelaysMs[] = { 3000, 5000, 10000, 15000, 20000, 30000, 30000, 30000, 37000 };
-            constexpr int kMaxAutoRetries = static_cast<int>(std::size(kRetryDelaysMs));
+            // Fixed 3-second retry interval for up to 3 minutes (60 attempts) before pausing.
+            constexpr int kRetryIntervalMs = 3000;
+            constexpr int kMaxAutoRetries = 60;
             bool showConnecting = true;
             int failCount = 0;
 
@@ -588,9 +588,13 @@ namespace Mic
                 if (stopRequested.load() || pauseReconnect.load() || forceNext.load() || retryNow.load()) return;
                 if (failCount < kMaxAutoRetries)
                 {
+                    ++failCount;
                     if (!baseReason.empty())
-                        SetStatus(baseReason + L"（自动重试中）", false, false, false);
-                    SleepInterruptible(kRetryDelaysMs[failCount++]);
+                    {
+                        SetStatus(baseReason + L"（自动重试 " + std::to_wstring(failCount)
+                            + L"/" + std::to_wstring(kMaxAutoRetries) + L"）", false, false, false);
+                    }
+                    SleepInterruptible(kRetryIntervalMs);
                 }
                 else
                 {

@@ -57,13 +57,27 @@ namespace Log
         std::string bytes(static_cast<size_t>(utf8Len), '\0');
         WideCharToMultiByte(CP_UTF8, 0, full.data(), static_cast<int>(full.size()), bytes.data(), utf8Len, nullptr, nullptr);
 
-        HANDLE file = CreateFileW(FilePath().c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        constexpr LONGLONG kMaxLogBytes = 4LL * 1024 * 1024;
+        std::wstring path = FilePath();
+        HANDLE file = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
             nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file != INVALID_HANDLE_VALUE)
         {
-            DWORD written = 0;
-            WriteFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr);
-            CloseHandle(file);
+            LARGE_INTEGER sz{};
+            if (GetFileSizeEx(file, &sz) && sz.QuadPart >= kMaxLogBytes)
+            {
+                CloseHandle(file);
+                std::wstring backup = path + L".1";
+                MoveFileExW(path.c_str(), backup.c_str(), MOVEFILE_REPLACE_EXISTING);
+                file = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            }
+            if (file != INVALID_HANDLE_VALUE)
+            {
+                DWORD written = 0;
+                WriteFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr);
+                CloseHandle(file);
+            }
         }
     }
 }

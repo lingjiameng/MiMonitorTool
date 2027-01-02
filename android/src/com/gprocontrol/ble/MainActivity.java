@@ -299,6 +299,7 @@ public final class MainActivity extends Activity {
             boolean next = !isMicEnabled(this);
             setMicEnabled(this, next);
             if (next && !BleControlService.hasRecordAudioPermission(this)) {
+                Toast.makeText(this, "请在弹窗中选择「仅在使用该应用时允许」（切勿选「仅这一次」）", Toast.LENGTH_LONG).show();
                 requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQUEST_MIC_PERMISSION);
             }
             BleControlService.requestCheck(this);
@@ -506,7 +507,14 @@ public final class MainActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQUEST_MIC_PERMISSION) {
             if (!BleControlService.hasRecordAudioPermission(this)) {
-                Toast.makeText(this, "未授予录音权限，麦克风推流不可用", Toast.LENGTH_LONG).show();
+                if (!shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
+                    Toast.makeText(this, "系统已不再弹窗，请在应用权限中将「麦克风」设为「仅在使用中允许」", Toast.LENGTH_LONG).show();
+                    tryStartActivity(new Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:" + getPackageName())));
+                } else {
+                    Toast.makeText(this, "未授予录音权限，请重新点击并选择「仅在使用该应用时允许」", Toast.LENGTH_LONG).show();
+                }
             }
             BleControlService.requestCheck(this);
             refreshUi();

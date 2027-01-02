@@ -27,6 +27,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.media.AudioAttributes;
 import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioManager;
@@ -37,6 +38,7 @@ import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.ParcelUuid;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.util.Log;
 
 import org.json.JSONException;
@@ -334,6 +336,19 @@ public final class BleControlService extends Service {
         final int rate = MicStreamHandler.DEFAULT_RATE;
         final int channelConfig = AudioFormat.CHANNEL_IN_MONO;
         final int encoding = AudioFormat.ENCODING_PCM_16BIT;
+
+        // OS4 compatibility path: ONLY trigger when running on HyperOS 4+ AND "MiTV Far Mic" input exists.
+        // All other devices (including 2026 32U without MiTV Far Mic) go straight to the original Built-In Mic path.
+        if (MonitorController.readOsMajorVersion() >= 4) {
+            AudioDeviceInfo farMic = findMiTvFarMicDevice();
+            if (farMic != null) {
+                MicStreamHandler.AudioCapture farCap = tryOpenOs4FarMicCapture(farMic, rate);
+                if (farCap != null) {
+                    return farCap;
+                }
+            }
+        }
+
         int minBuf = AudioRecord.getMinBufferSize(rate, channelConfig, encoding);
         if (minBuf <= 0) {
             throw new IOException("AudioRecord.getMinBufferSize failed: " + minBuf);
@@ -417,6 +432,131 @@ public final class BleControlService extends Service {
         };
     }
 
+    private AudioDeviceInfo findMiTvFarMicDevice() {
+        AudioManager am = getSystemService(AudioManager.class);
+        if (am == null) return null;
+        for (AudioDeviceInfo dev : am.getDevices(AudioManager.GET_DEVICES_INPUTS)) {
+            CharSequence name = dev.getProductName();
+            if (name != null && "MiTV Far Mic".equalsIgnoreCase(name.toString().trim())) {
+                return dev;
+            }
+        }
+        return null;
+    }
+
+    private MicStreamHandler.AudioCapture tryOpenOs4FarMicCapture(AudioDeviceInfo farMic, int rate) {
+        final int chCount = 4;
+        final int bufSize = Math.max(rate / 5 * chCount * 2, 16384);
+        AudioFormat fmt = new AudioFormat.Builder()
+                .setSampleRate(rate)
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setChannelIndexMask(0x0f)
+                .build();
+
+        // Try standard sources first, then Xiaomi OS4 private FAR_VOICE_RECOGNITION (2001) via reflection.
+        int[] presetCandidates = {
+                MediaRecorder.AudioSource.MIC,
+                MediaRecorder.AudioSource.UNPROCESSED,
+                2001
+        };
+
+        AudioRecord active = null;
+        for (int preset : presetCandidates) {
+            AudioRecord candidate = null;
+            try {
+                AudioRecord.Builder builder = new AudioRecord.Builder()
+                        .setAudioFormat(fmt)
+                        .setBufferSizeInBytes(bufSize);
+                if (preset == 2001) {
+                    AudioAttributes.Builder attrBuilder = new AudioAttributes.Builder();
+                    AudioAttributes.Builder.class
+                            .getMethod("setInternalCapturePreset", int.class)
+                            .invoke(attrBuilder, 2001);
+                    AudioRecord.Builder.class
+                            .getMethod("setAudioAttributes", AudioAttributes.class)
+                            .invoke(builder, attrBuilder.build());
+                } else {
+                    builder.setAudioSource(preset);
+                }
+                candidate = builder.build();
+                if (candidate.getState() == AudioRecord.STATE_INITIALIZED) {
+                    candidate.setPreferredDevice(farMic);
+                    candidate.startRecording();
+                    if (candidate.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) {
+                        AudioDeviceInfo routed = candidate.getRoutedDevice();
+                        Log.i(TAG, "OS4 MiTV Far Mic candidate: preset=" + preset
+                                + " targetId=" + farMic.getId()
+                                + " routed=" + (routed != null ? (routed.getProductName() + " id=" + routed.getId() + " type=" + routed.getType()) : "unknown"));
+                        if (routed != null && routed.getId() == farMic.getId()) {
+                            active = candidate;
+                            break;
+                        }
+                    }
+                }
+            } catch (Throwable err) {
+                Log.w(TAG, "OS4 MiTV Far Mic preset " + preset + " failed: " + err.getMessage());
+            }
+            if (candidate != null) {
+                try { candidate.stop(); } catch (RuntimeException ignored) {}
+                try { candidate.release(); } catch (RuntimeException ignored) {}
+            }
+        }
+        if (active == null) {
+            return null;
+        }
+        final AudioRecord rec = active;
+        return new MicStreamHandler.AudioCapture() {
+            private byte[] scratch = new byte[0];
+
+            @Override
+            public int sampleRate() {
+                return rate;
+            }
+
+            @Override
+            public int channels() {
+                return MicStreamHandler.DEFAULT_CHANNELS;
+            }
+
+            @Override
+            public int bitsPerSample() {
+                return MicStreamHandler.DEFAULT_BITS;
+            }
+
+            @Override
+            public int read(byte[] buffer, int offset, int length) {
+                int frames = length / 2;
+                if (frames <= 0) return 0;
+                int rawBytes = frames * chCount * 2;
+                if (scratch.length < rawBytes) {
+                    scratch = new byte[rawBytes];
+                }
+                int n = rec.read(scratch, 0, rawBytes);
+                if (n <= 0) return n;
+                int gotFrames = n / (chCount * 2);
+                // Extract channel 0 (16-bit LE) from 4-channel interleaved PCM.
+                for (int i = 0; i < gotFrames; i++) {
+                    int srcOff = i * chCount * 2;
+                    int dstOff = offset + i * 2;
+                    buffer[dstOff] = scratch[srcOff];
+                    buffer[dstOff + 1] = scratch[srcOff + 1];
+                }
+                return gotFrames * 2;
+            }
+
+            @Override
+            public void stopCapture() {
+                try { rec.stop(); } catch (RuntimeException ignored) {}
+            }
+
+            @Override
+            public void close() {
+                try { rec.stop(); } catch (RuntimeException ignored) {}
+                try { rec.release(); } catch (RuntimeException ignored) {}
+            }
+        };
+    }
+
     private AudioDeviceInfo findBuiltInMicDevice() {
         AudioManager am = getSystemService(AudioManager.class);
         if (am == null) return null;
@@ -434,8 +574,43 @@ public final class BleControlService extends Service {
         return fallback;
     }
 
+    static void ensureAccessibilityKeepAlive(Context context) {
+        if (context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
+                != PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        try {
+            String pkg = context.getPackageName();
+            String shortName = pkg + "/.KeepAliveAccessibilityService";
+            String fullName = pkg + "/" + pkg + ".KeepAliveAccessibilityService";
+            String enabled = Settings.Secure.getString(
+                    context.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            if (enabled == null || "null".equals(enabled)) enabled = "";
+            boolean present = false;
+            if (!enabled.isEmpty()) {
+                for (String item : enabled.split(":")) {
+                    if (shortName.equals(item) || fullName.equals(item)) {
+                        present = true;
+                        break;
+                    }
+                }
+            }
+            if (!present) {
+                String updated = enabled.isEmpty() ? fullName : (enabled + ":" + fullName);
+                Settings.Secure.putString(
+                        context.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, updated);
+                Settings.Secure.putInt(
+                        context.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 1);
+                Log.i(TAG, "Restored KeepAliveAccessibilityService in enabled_accessibility_services");
+            }
+        } catch (RuntimeException err) {
+            Log.w(TAG, "Unable to self-heal accessibility keep-alive", err);
+        }
+    }
+
     private void checkHealth(boolean probeAdvertising) {
         if (destroyed) return;
+        ensureAccessibilityKeepAlive(this);
         prepareMonitor();
         if (destroyed) return;
         byte[] updated = MainActivity.token(this).getBytes(StandardCharsets.UTF_8);

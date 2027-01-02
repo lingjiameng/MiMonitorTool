@@ -874,7 +874,7 @@ final class MonitorController {
         return null;
     }
 
-    private static int readOsMajorVersion() {
+    static int readOsMajorVersion() {
         String inc = Build.VERSION.INCREMENTAL;
         if (inc == null || !(inc.startsWith("OS") || inc.startsWith("os"))) {
             try {

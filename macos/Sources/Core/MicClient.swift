@@ -620,8 +620,9 @@ final class MicClient {
         let cid = clientId.isEmpty ? "mac" : clientId
         let hostName = localHostName()
 
-        // Backoff schedule totaling 180s (3 min) before pausing auto-reconnect.
-        let retryDelaysMs = [3000, 5000, 10000, 15000, 20000, 30000, 30000, 30000, 37000]
+        // Fixed 3-second retry interval for up to 3 minutes (60 attempts) before pausing.
+        let retryIntervalMs = 3000
+        let maxAutoRetries = 60
         var showConnecting = true
         var failCount = 0
 
@@ -631,13 +632,12 @@ final class MicClient {
             cond.unlock()
             if skip { return }
 
-            if failCount < retryDelaysMs.count {
-                if !baseReason.isEmpty {
-                    setStatus(baseReason + "（自动重试中）", streaming: false, busy: false, retryPaused: false)
-                }
-                let delay = retryDelaysMs[failCount]
+            if failCount < maxAutoRetries {
                 failCount += 1
-                sleepInterruptible(ms: delay)
+                if !baseReason.isEmpty {
+                    setStatus("\(baseReason)（自动重试 \(failCount)/\(maxAutoRetries)）", streaming: false, busy: false, retryPaused: false)
+                }
+                sleepInterruptible(ms: retryIntervalMs)
             } else {
                 var reason = baseReason
                 cond.lock()

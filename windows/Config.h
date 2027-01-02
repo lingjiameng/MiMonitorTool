@@ -53,12 +53,19 @@ namespace Config
     // Optional independent TV microphone streaming (default OFF)
     bool MicStreamEnabled();
     bool SetMicStreamEnabled(bool enabled);
-    int MicStreamGainPercent(); // 25..6400 (-12 dB .. +36 dB), default 1600 (+24 dB)
+    bool MicStreamMuted();
+    bool SetMicStreamMuted(bool muted);
+    int MicStreamGainPercent(); // 100..6400 (0 dB .. +36 dB), default 1600 (+24 dB)
     bool SetMicStreamGainPercent(int percent);
     std::wstring MicStreamDevice();
     bool SetMicStreamDevice(std::wstring const& deviceName);
-    bool MicStreamTallyLight();
-    bool SetMicStreamTallyLight(bool enabled);
+    bool MicStreamPinQuick();
+    bool SetMicStreamPinQuick(bool pinned);
+    uint32_t MicStreamHotkeyMod();
+    bool SetMicStreamHotkeyMod(uint32_t mod);
+    uint32_t MicStreamHotkeyVk();
+    bool SetMicStreamHotkeyVk(uint32_t vk);
+    std::wstring MicStreamClientId();
 
     // Paths under %LOCALAPPDATA%\GProControl
     std::wstring AppDataDirectory();

@@ -48,7 +48,9 @@ namespace TrayProtocol
         CyclePreset,
         RestoreBaseline,
         ReloadSettings,
-        ToggleMicStream,
+        ToggleMicMute,
+        ForceTakeoverMic,
+        StartMicCalibration,
         CheckForUpdates,
         IgnoreUpdate,
         Exit
@@ -126,6 +128,11 @@ namespace TrayProtocol
         // Independent microphone streaming state
         bool micEnabled{ false };
         bool micStreaming{ false };
+        bool micMuted{ false };
+        bool micBusy{ false };
+        bool micPinQuick{ false };
+        bool micCalibrating{ false };
         wchar_t micStatus[128]{};
+        wchar_t micCalibMessage[128]{};
     };
 }

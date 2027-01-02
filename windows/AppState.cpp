@@ -118,7 +118,12 @@ TrayProtocol::Snapshot AppState::Snapshot() const
     wcsncpy_s(snap.updateMessage, m_updateMessage.c_str(), _TRUNCATE);
     snap.micEnabled = Config::MicStreamEnabled();
     snap.micStreaming = m_micStreaming;
+    snap.micMuted = Config::MicStreamMuted();
+    snap.micBusy = m_micBusy;
+    snap.micPinQuick = Config::MicStreamPinQuick();
+    snap.micCalibrating = m_micCalibrating;
     wcsncpy_s(snap.micStatus, m_micStatus.c_str(), _TRUNCATE);
+    wcsncpy_s(snap.micCalibMessage, m_micCalibMessage.c_str(), _TRUNCATE);
     return snap;
 }
 
@@ -257,88 +262,104 @@ void AppState::SyncMicClient()
         }
         m_micStatus = L"已关闭";
         m_micStreaming = false;
-        UpdateMicTallyLight(false);
+        m_micBusy = false;
+        m_micCalibrating = false;
+        m_micCalibMessage.clear();
         return;
     }
 
     if (!m_micClient)
     {
         std::weak_ptr<AppState> weak = weak_from_this();
-        m_micClient = std::make_unique<Mic::Client>([weak](std::wstring const& status, bool streaming) {
-            if (auto self = weak.lock())
-            {
-                self->Post([weak, status, streaming] {
-                    if (auto s = weak.lock())
-                    {
-                        s->m_micStatus = status;
-                        s->m_micStreaming = streaming;
-                        s->UpdateMicTallyLight(streaming);
-                        s->Notify();
-                    }
-                });
-            }
-        });
+        m_micClient = std::make_unique<Mic::Client>(
+            [weak](Mic::StatusInfo const& info) {
+                if (auto self = weak.lock())
+                {
+                    self->Post([weak, info] {
+                        if (auto s = weak.lock())
+                        {
+                            s->m_micStatus = info.text;
+                            s->m_micStreaming = info.streaming;
+                            s->m_micBusy = info.busy;
+                            s->Notify();
+                        }
+                    });
+                }
+            },
+            [weak](Mic::CalibrationResult const& res) {
+                if (auto self = weak.lock())
+                {
+                    self->Post([weak, res] {
+                        if (auto s = weak.lock())
+                        {
+                            s->m_micCalibrating = false;
+                            s->m_micCalibMessage = res.message;
+                            if (res.ok)
+                            {
+                                int pct = static_cast<int>(std::lround(100.0 * std::pow(10.0, res.recommendedDb / 20.0)));
+                                Config::SetMicStreamGainPercent(pct);
+                                if (s->m_micClient)
+                                    s->m_micClient->SetGain(static_cast<float>(Config::MicStreamGainPercent()) / 100.0f);
+                            }
+                            s->Notify();
+                        }
+                    });
+                }
+            });
     }
 
     std::wstring hostPort = Config::LanAddress().value_or(L"");
     float gain = static_cast<float>(Config::MicStreamGainPercent()) / 100.0f;
-    m_micClient->Configure(true, hostPort, Config::BleToken(), gain, Config::MicStreamDevice());
-    UpdateMicTallyLight(m_micStreaming);
+    m_micClient->Configure(
+        true,
+        hostPort,
+        Config::BleToken(),
+        Config::MicStreamClientId(),
+        gain,
+        Config::MicStreamMuted(),
+        Config::MicStreamDevice());
 }
 
-void AppState::ToggleMicStream()
+void AppState::ToggleMicMute()
 {
-    bool next = !Config::MicStreamEnabled();
-    if (next)
+    if (!Config::MicStreamEnabled()) return;
+    bool nextMuted = !Config::MicStreamMuted();
+    Config::SetMicStreamMuted(nextMuted);
+    if (m_micClient)
     {
-        auto lanAddr = Config::LanAddress();
-        if (!m_lan || !lanAddr || lanAddr->empty())
-        {
-            ShowActionHud(L"显示器麦克风 · 无法开启", L"请先切换到局域网模式并配置显示器 IP");
-            return;
-        }
+        m_micClient->SetMuted(nextMuted);
     }
-    Config::SetMicStreamEnabled(next);
-    SyncMicClient();
-    if (next)
+    if (nextMuted)
     {
-        int pct = Config::MicStreamGainPercent();
-        int db = static_cast<int>(std::lround(20.0 * std::log10(std::max(0.25, pct / 100.0))));
-        std::wstring gainText = (db >= 0 ? L"+" : L"") + std::to_wstring(db) + L" dB";
-        ShowActionHud(L"显示器麦克风 · 已开启", L"软件增益 " + gainText + L"（快捷键 Ctrl+Alt+M）");
+        ShowActionHud(L"显示器麦克风 · 已静音", L"电视端已停止录音，按快捷键可随时开麦");
     }
     else
     {
-        ShowActionHud(L"显示器麦克风 · 已关闭", L"已断开局域网推流并释放麦克风");
+        ShowActionHud(L"显示器麦克风 · 已开麦", L"正在恢复显示器麦克风收音");
     }
     Notify();
 }
 
-void AppState::UpdateMicTallyLight(bool active)
+void AppState::ForceTakeoverMic()
 {
-    bool want = active && Config::MicStreamTallyLight() && !m_capabilities.hasBackRgbLight && m_online;
-    if (want && !m_micTallyActive)
+    if (!Config::MicStreamEnabled() || !m_micClient) return;
+    m_micBusy = false;
+    m_micStatus = L"正在接管显示器麦克风...";
+    m_micClient->ForceTakeover();
+    Notify();
+}
+
+void AppState::StartMicCalibration()
+{
+    if (!Config::MicStreamEnabled() || !m_micClient) return;
+    if (Config::MicStreamMuted())
     {
-        m_micTallySavedLight = SavedScreenLight{
-            m_monitor.lightMode,
-            m_monitor.lightBrightness,
-            m_monitor.lightTemp,
-            m_monitor.lightColor
-        };
-        m_micTallyActive = true;
-        // 切换底部屏幕灯为柔和纯色绿灯作为开麦指示灯（mode=2 纯色，brightness=6，color=2 绿）
-        SetScreenLight(2, 6, 1, 2);
+        Config::SetMicStreamMuted(false);
     }
-    else if (!want && m_micTallyActive)
-    {
-        m_micTallyActive = false;
-        if (m_micTallySavedLight && m_online)
-        {
-            auto saved = *m_micTallySavedLight;
-            SetScreenLight(saved.mode, saved.brightness, saved.temp, saved.color);
-        }
-        m_micTallySavedLight.reset();
-    }
+    m_micCalibrating = true;
+    m_micCalibMessage = L"校准中（3 秒）：请按平时坐姿正常说一句话…";
+    m_micClient->StartCalibration();
+    Notify();
 }
 
 void AppState::ReloadSettings()

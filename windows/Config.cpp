@@ -242,17 +242,20 @@ bool Config::SetIgnoredUpdateVersion(std::string const& version)
 bool Config::MicStreamEnabled() { return ReadDword(L"MicStreamEnabled").value_or(0) != 0; }
 bool Config::SetMicStreamEnabled(bool enabled) { return WriteDword(L"MicStreamEnabled", enabled ? 1 : 0); }
 
+bool Config::MicStreamMuted() { return ReadDword(L"MicStreamMuted").value_or(0) != 0; }
+bool Config::SetMicStreamMuted(bool muted) { return WriteDword(L"MicStreamMuted", muted ? 1 : 0); }
+
 int Config::MicStreamGainPercent()
 {
     DWORD val = ReadDword(L"MicStreamGainPercent").value_or(1600);
-    if (val < 25) return 25;
+    if (val < 100) return 100;
     if (val > 6400) return 6400;
     return static_cast<int>(val);
 }
 
 bool Config::SetMicStreamGainPercent(int percent)
 {
-    int clamped = percent < 25 ? 25 : (percent > 6400 ? 6400 : percent);
+    int clamped = percent < 100 ? 100 : (percent > 6400 ? 6400 : percent);
     return WriteDword(L"MicStreamGainPercent", static_cast<DWORD>(clamped));
 }
 
@@ -267,14 +270,39 @@ bool Config::SetMicStreamDevice(std::wstring const& deviceName)
     return WriteString(L"MicStreamDevice", deviceName);
 }
 
-bool Config::MicStreamTallyLight()
-{
-    return ReadDword(L"MicStreamTallyLight").value_or(0) != 0;
-}
+bool Config::MicStreamPinQuick() { return ReadDword(L"MicStreamPinQuick").value_or(0) != 0; }
+bool Config::SetMicStreamPinQuick(bool pinned) { return WriteDword(L"MicStreamPinQuick", pinned ? 1 : 0); }
 
-bool Config::SetMicStreamTallyLight(bool enabled)
+uint32_t Config::MicStreamHotkeyMod() { return ReadDword(L"MicStreamHotkeyMod").value_or(0); }
+bool Config::SetMicStreamHotkeyMod(uint32_t mod) { return WriteDword(L"MicStreamHotkeyMod", mod); }
+
+uint32_t Config::MicStreamHotkeyVk() { return ReadDword(L"MicStreamHotkeyVk").value_or(0); }
+bool Config::SetMicStreamHotkeyVk(uint32_t vk) { return WriteDword(L"MicStreamHotkeyVk", vk); }
+
+std::wstring Config::MicStreamClientId()
 {
-    return WriteDword(L"MicStreamTallyLight", enabled ? 1 : 0);
+    if (auto existing = ReadString(L"MicStreamClientId"); existing && !existing->empty())
+        return *existing;
+    // Generate a stable per-machine 16-hex client identifier for single-client lease tracking.
+    GUID guid{};
+    std::wstring id;
+    if (SUCCEEDED(CoCreateGuid(&guid)))
+    {
+        wchar_t buf[33]{};
+        swprintf_s(buf, L"%08lx%04x%04x",
+            static_cast<unsigned long>(guid.Data1), guid.Data2, guid.Data3);
+        id = buf;
+    }
+    else
+    {
+        wchar_t buf[33]{};
+        swprintf_s(buf, L"pc%08lx%08lx",
+            static_cast<unsigned long>(GetTickCount64() & 0xFFFFFFFFu),
+            static_cast<unsigned long>(GetCurrentProcessId()));
+        id = buf;
+    }
+    WriteString(L"MicStreamClientId", id);
+    return id;
 }
 
 std::optional<std::wstring> Config::Normalize(std::wstring const& raw)

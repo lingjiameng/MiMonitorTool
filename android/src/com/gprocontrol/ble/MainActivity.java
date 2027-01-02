@@ -785,9 +785,6 @@ public final class MainActivity extends Activity {
             if (intent.hasExtra("webui_enabled")) {
                 setWebUiEnabled(context, intent.getBooleanExtra("webui_enabled", true));
             }
-            if (intent.hasExtra("mic_enabled")) {
-                setMicEnabled(context, intent.getBooleanExtra("mic_enabled", false));
-            }
             BleControlService.pairingCodes.invalidate();
             BleControlService.requestCheck(context);
             setResultCode(Activity.RESULT_OK);

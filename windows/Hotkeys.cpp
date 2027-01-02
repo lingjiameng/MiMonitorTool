@@ -1,6 +1,7 @@
 #include "pch.h"
 
 #include "Hotkeys.h"
+#include "Config.h"
 #include "Log.h"
 
 namespace
@@ -33,10 +34,18 @@ void HotkeyManager::SyncFromPresets(std::vector<GPro::PresetGroup> const& preset
         m_idToAction[kCyclePresetHotkeyId] = "__cycle__";
     }
 
-    // 内置显示器麦克风一键开关快捷键：Ctrl+Alt+M
-    if (RegisterHotKey(m_hwnd, kToggleMicHotkeyId, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'M'))
+    // Optional user-configured microphone mute hotkey (only registered when mic is enabled)
+    if (Config::MicStreamEnabled())
     {
-        m_idToAction[kToggleMicHotkeyId] = "__toggle_mic__";
+        uint32_t micMod = Config::MicStreamHotkeyMod();
+        uint32_t micVk = Config::MicStreamHotkeyVk();
+        if (micMod != 0 && micVk != 0)
+        {
+            if (RegisterHotKey(m_hwnd, kToggleMicHotkeyId, static_cast<UINT>(micMod) | MOD_NOREPEAT, static_cast<UINT>(micVk)))
+            {
+                m_idToAction[kToggleMicHotkeyId] = "__toggle_mic_mute__";
+            }
+        }
     }
 
     int nextId = kBaseHotkeyId;

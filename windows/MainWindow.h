@@ -169,6 +169,7 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_volumeValue{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::FontIcon m_volumeIcon{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Button m_muteButton{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Grid m_micRow{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::FontIcon m_micIcon{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_micStatusLabel{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Primitives::ToggleButton m_micToggleBtn{ nullptr };

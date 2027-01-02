@@ -212,6 +212,9 @@ void App::Show(View view)
                 SendCopyData(UpdatePresetSlotId, id.data(), id.size());
             };
             m_settings->OnCheckForUpdates = [this] { Request(UINT(Command::CheckForUpdates), 1); };
+            m_settings->OnToggleMicMute = [this] { Request(UINT(Command::ToggleMicMute)); };
+            m_settings->OnForceTakeoverMic = [this] { Request(UINT(Command::ForceTakeoverMic)); };
+            m_settings->OnStartMicCalibration = [this] { Request(UINT(Command::StartMicCalibration)); };
         }
         m_settings->ApplyState(m_state, m_presetsJson, m_scanResultsJson);
         m_settings->Show(view == View::SettingsPresets ? 1 : 0);

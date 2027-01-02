@@ -13,23 +13,39 @@ namespace Mic
     {
         uint32_t id{ 0 };
         std::wstring name;
+        bool isVirtual{ false };
     };
 
-    // Enumerate active Windows winmm waveOut playback devices.
+    struct StatusInfo
+    {
+        std::wstring text{ L"已关闭" };
+        bool streaming{ false };
+        bool busy{ false };
+    };
+
+    struct CalibrationResult
+    {
+        bool ok{ false };
+        int recommendedDb{ 24 };
+        std::wstring message;
+    };
+
+    // Enumerate active Windows playback devices with full MMDevice friendly names (avoiding 31-char winmm truncation).
+    // Virtual loopback cables are sorted first and flagged with isVirtual = true.
     std::vector<OutputDevice> ListOutputDevices();
 
-    // Find the VB-CABLE (or user-preferred) virtual audio playback endpoint by substring match.
+    // Find the VB-CABLE (or user-preferred) virtual audio playback endpoint.
     std::optional<OutputDevice> FindVirtualCable(std::wstring const& preferredName = L"CABLE Input");
 
-    // Independent background client that pulls 48kHz/16-bit PCM over TCP 27892 (MIC_STREAM)
+    // Independent background client that pulls 48kHz/16-bit framed PCM over TCP 27892 (MIC_STREAM)
     // and routes it to a virtual audio cable playback endpoint (e.g. VB-CABLE Input).
-    // Completely decoupled from LanClient/BleClient/AppState control paths.
     class Client
     {
     public:
-        using StatusCallback = std::function<void(std::wstring const& status, bool streaming)>;
+        using StatusCallback = std::function<void(StatusInfo const&)>;
+        using CalibrationCallback = std::function<void(CalibrationResult const&)>;
 
-        explicit Client(StatusCallback onStatus = {});
+        explicit Client(StatusCallback onStatus = {}, CalibrationCallback onCalibration = {});
         ~Client();
 
         Client(Client const&) = delete;
@@ -39,14 +55,18 @@ namespace Mic
             bool enabled,
             std::wstring const& hostPort,
             std::wstring const& token,
+            std::wstring const& clientId,
             float gain,
+            bool muted,
             std::wstring const& deviceName = L"CABLE Input");
 
         void SetGain(float gain);
+        void SetMuted(bool muted);
+        void ForceTakeover();
+        void StartCalibration();
         void Stop();
 
-        std::wstring Status() const;
-        bool Streaming() const;
+        StatusInfo Status() const;
 
     private:
         struct Impl;

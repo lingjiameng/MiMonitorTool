@@ -47,6 +47,9 @@ public:
     std::function<void(std::string const&)> OnCapturePreset;
     std::function<void(std::string const&)> OnUpdatePresetSlot;
     std::function<void()> OnCheckForUpdates;
+    std::function<void()> OnToggleMicMute;
+    std::function<void()> OnForceTakeoverMic;
+    std::function<void()> OnStartMicCalibration;
 
 private:
     void BuildUi();
@@ -276,10 +279,17 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::Button m_tvInstallApkBtn{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_tvApkStatusText{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_tvMicSwitch{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::StackPanel m_tvMicDetailsPanel{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Button m_tvMicMuteBtn{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Button m_tvMicTakeoverBtn{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Slider m_tvMicGainSlider{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_tvMicGainText{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Button m_tvMicCalibBtn{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_tvMicCalibText{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_tvMicDeviceCombo{ nullptr };
-    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_tvMicTallySwitch{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_tvMicHkModCombo{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_tvMicHkKeyCombo{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::CheckBox m_tvMicPinQuickCheck{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_tvMicStatusText{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_tvMicCableText{ nullptr };
     std::vector<std::wstring> m_tvMicDeviceNames;

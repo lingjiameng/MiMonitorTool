@@ -6,6 +6,8 @@
 #include "Log.h"
 
 #include <mmsystem.h>
+#include <mmdeviceapi.h>
+#include <functiondiscoverykeys_devpkey.h>
 
 #include <algorithm>
 #include <atomic>
@@ -14,6 +16,7 @@
 #include <condition_variable>
 #include <cstring>
 #include <cwctype>
+#include <map>
 #include <mutex>
 #include <thread>
 
@@ -22,6 +25,15 @@
 
 namespace
 {
+    constexpr uint8_t kFrameHeartbeat = 0x00;
+    constexpr uint8_t kFramePcm       = 0x01;
+    constexpr uint8_t kFramePreempted = 0x02;
+    constexpr uint8_t kCmdPause       = 0x10;
+    constexpr uint8_t kCmdResume      = 0x11;
+
+    constexpr uint32_t kDrvQueryEndpointId     = 0x811;
+    constexpr uint32_t kDrvQueryEndpointIdSize = 0x812;
+
     bool EnsureWinsock()
     {
         static bool ok = [] {
@@ -37,6 +49,99 @@ namespace
         out.reserve(s.size());
         for (wchar_t ch : s) out.push_back(static_cast<wchar_t>(std::towlower(ch)));
         return out;
+    }
+
+    bool IsVirtualCableName(std::wstring_view name)
+    {
+        std::wstring low = ToLower(name);
+        return low.find(L"cable input") != std::wstring::npos
+            || low.find(L"vb-audio") != std::wstring::npos
+            || low.find(L"voicemeeter") != std::wstring::npos
+            || low.find(L"virtual audio") != std::wstring::npos
+            || low.find(L"virtual cable") != std::wstring::npos
+            || low.find(L"unitra") != std::wstring::npos;
+    }
+
+    std::wstring QueryWaveOutEndpointId(UINT devId)
+    {
+        DWORD_PTR sizeBytes = 0;
+        if (waveOutMessage(reinterpret_cast<HWAVEOUT>(static_cast<uintptr_t>(devId)),
+                kDrvQueryEndpointIdSize, reinterpret_cast<DWORD_PTR>(&sizeBytes), 0) != MMSYSERR_NOERROR
+            || sizeBytes < sizeof(wchar_t) || sizeBytes > 4096)
+        {
+            return {};
+        }
+        std::wstring buf(sizeBytes / sizeof(wchar_t), L'\0');
+        if (waveOutMessage(reinterpret_cast<HWAVEOUT>(static_cast<uintptr_t>(devId)),
+                kDrvQueryEndpointId, reinterpret_cast<DWORD_PTR>(buf.data()), sizeBytes) != MMSYSERR_NOERROR)
+        {
+            return {};
+        }
+        while (!buf.empty() && buf.back() == L'\0') buf.pop_back();
+        return buf;
+    }
+
+    std::map<std::wstring, std::wstring> LoadMmDeviceFriendlyNames()
+    {
+        std::map<std::wstring, std::wstring> out;
+        HRESULT hrInit = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        bool uninit = SUCCEEDED(hrInit);
+        if (FAILED(hrInit) && hrInit != RPC_E_CHANGED_MODE) return out;
+
+        IMMDeviceEnumerator* enumerator = nullptr;
+        if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                __uuidof(IMMDeviceEnumerator), reinterpret_cast<void**>(&enumerator))) && enumerator)
+        {
+            IMMDeviceCollection* col = nullptr;
+            if (SUCCEEDED(enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &col)) && col)
+            {
+                UINT count = 0;
+                col->GetCount(&count);
+                for (UINT i = 0; i < count; ++i)
+                {
+                    IMMDevice* dev = nullptr;
+                    if (FAILED(col->Item(i, &dev)) || !dev) continue;
+                    LPWSTR idStr = nullptr;
+                    if (SUCCEEDED(dev->GetId(&idStr)) && idStr)
+                    {
+                        IPropertyStore* store = nullptr;
+                        if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, &store)) && store)
+                        {
+                            PROPVARIANT pv;
+                            PropVariantInit(&pv);
+                            if (SUCCEEDED(store->GetValue(PKEY_Device_FriendlyName, &pv))
+                                && pv.vt == VT_LPWSTR && pv.pwszVal)
+                            {
+                                out[ToLower(idStr)] = pv.pwszVal;
+                            }
+                            PropVariantClear(&pv);
+                            store->Release();
+                        }
+                        CoTaskMemFree(idStr);
+                    }
+                    dev->Release();
+                }
+                col->Release();
+            }
+            enumerator->Release();
+        }
+        if (uninit) CoUninitialize();
+        return out;
+    }
+
+    std::string LocalHostNameUtf8()
+    {
+        wchar_t name[MAX_COMPUTERNAME_LENGTH + 1]{};
+        DWORD len = MAX_COMPUTERNAME_LENGTH + 1;
+        std::string utf8 = GetComputerNameW(name, &len) ? Config::WideToUtf8(name) : "WindowsPC";
+        std::string clean;
+        clean.reserve(utf8.size());
+        for (char c : utf8)
+        {
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n') clean.push_back('_');
+            else clean.push_back(c);
+        }
+        return clean.empty() ? "WindowsPC" : clean;
     }
 
     bool ParseHostPort(std::wstring_view raw, std::string& outHost, uint16_t& outPort)
@@ -92,7 +197,7 @@ namespace
         return true;
     }
 
-    std::string ReadRestOfLine(SOCKET sock, std::string prefix, size_t maxLen = 64)
+    std::string ReadRestOfLine(SOCKET sock, std::string prefix, size_t maxLen = 128)
     {
         char ch = 0;
         while (prefix.size() < maxLen)
@@ -104,7 +209,7 @@ namespace
         return prefix;
     }
 
-    // 对 16-bit PCM 执行增益放大并施加软拐点限幅，避免高增益（+24~+36 dB）时出现硬削波爆音。
+    // Apply gain with smooth tanh soft-limiter to prevent harsh clipping at +24..+36 dB.
     void ApplyGain16(uint8_t* buf, size_t len, float gain)
     {
         if (gain == 1.0f) return;
@@ -112,7 +217,8 @@ namespace
         constexpr float kHeadroom = 0.13f;
         for (size_t i = 0; i + 1 < len; i += 2)
         {
-            int16_t sample = static_cast<int16_t>(static_cast<uint16_t>(buf[i]) | (static_cast<uint16_t>(buf[i + 1]) << 8));
+            int16_t sample = static_cast<int16_t>(
+                static_cast<uint16_t>(buf[i]) | (static_cast<uint16_t>(buf[i + 1]) << 8));
             float norm = (static_cast<float>(sample) / 32768.0f) * gain;
             float absVal = std::fabs(norm);
             if (absVal > kKnee)
@@ -165,7 +271,6 @@ namespace
                 m_hdrs[i].lpData = reinterpret_cast<LPSTR>(m_data[i].data());
                 m_hdrs[i].dwBufferLength = static_cast<DWORD>(m_bufBytes);
                 waveOutPrepareHeader(m_handle, &m_hdrs[i], sizeof(WAVEHDR));
-                // Mark as done so the initial ring fill is not treated as full.
                 m_hdrs[i].dwFlags |= WHDR_DONE;
             }
             m_next = 0;
@@ -176,7 +281,6 @@ namespace
         {
             if (!m_handle) return false;
             WAVEHDR& hdr = m_hdrs[m_next];
-            // If all ring buffers are still queued, drop this chunk to keep latency bounded.
             if ((hdr.dwFlags & WHDR_DONE) == 0) return true;
 
             size_t copyLen = std::min(bytes, m_bufBytes);
@@ -186,6 +290,17 @@ namespace
             if (rc != MMSYSERR_NOERROR) return false;
             m_next = (m_next + 1) % kBuffers;
             return true;
+        }
+
+        void FlushSilence()
+        {
+            if (!m_handle) return;
+            waveOutReset(m_handle);
+            for (size_t i = 0; i < kBuffers; ++i)
+            {
+                m_hdrs[i].dwFlags |= WHDR_DONE;
+            }
+            m_next = 0;
         }
 
         void Close()
@@ -270,7 +385,7 @@ namespace
         ioctlsocket(s, FIONBIO, &blocking);
         BOOL noDelay = TRUE;
         setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<char const*>(&noDelay), sizeof(noDelay));
-        DWORD recvTimeout = 5000;
+        DWORD recvTimeout = 6000;
         setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<char const*>(&recvTimeout), sizeof(recvTimeout));
         DWORD sendTimeout = 3000;
         setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<char const*>(&sendTimeout), sizeof(sendTimeout));
@@ -282,17 +397,29 @@ namespace Mic
 {
     std::vector<OutputDevice> ListOutputDevices()
     {
+        auto friendlyMap = LoadMmDeviceFriendlyNames();
         std::vector<OutputDevice> out;
         UINT count = waveOutGetNumDevs();
         out.reserve(count);
         for (UINT i = 0; i < count; ++i)
         {
             WAVEOUTCAPSW caps{};
-            if (waveOutGetDevCapsW(i, &caps, sizeof(caps)) == MMSYSERR_NOERROR)
+            if (waveOutGetDevCapsW(i, &caps, sizeof(caps)) != MMSYSERR_NOERROR) continue;
+            std::wstring name = caps.szPname;
+            auto endpointId = QueryWaveOutEndpointId(i);
+            if (!endpointId.empty())
             {
-                out.push_back({ i, caps.szPname });
+                auto it = friendlyMap.find(ToLower(endpointId));
+                if (it != friendlyMap.end() && !it->second.empty())
+                {
+                    name = it->second;
+                }
             }
+            out.push_back({ i, name, IsVirtualCableName(name) });
         }
+        std::stable_sort(out.begin(), out.end(), [](OutputDevice const& a, OutputDevice const& b) {
+            return a.isVirtual && !b.isVirtual;
+        });
         return out;
     }
 
@@ -302,32 +429,25 @@ namespace Mic
         std::wstring needle = ToLower(preferredName.empty() ? L"CABLE Input" : preferredName);
         for (auto const& d : devices)
         {
-            if (ToLower(d.name).find(needle) != std::wstring::npos)
-            {
-                return d;
-            }
+            if (ToLower(d.name).find(needle) != std::wstring::npos) return d;
         }
-        // Fallback 1: look for standalone VB-CABLE playback endpoint
         if (needle != L"cable input")
         {
             for (auto const& d : devices)
             {
-                if (ToLower(d.name).find(L"cable input") != std::wstring::npos)
-                {
-                    return d;
-                }
+                if (ToLower(d.name).find(L"cable input") != std::wstring::npos) return d;
             }
         }
-        // Fallback 2: look for VB-Audio VoiceMeeter Input if standalone VB-CABLE is not installed
         if (needle != L"voicemeeter input")
         {
             for (auto const& d : devices)
             {
-                if (ToLower(d.name).find(L"voicemeeter input") != std::wstring::npos)
-                {
-                    return d;
-                }
+                if (ToLower(d.name).find(L"voicemeeter input") != std::wstring::npos) return d;
             }
+        }
+        for (auto const& d : devices)
+        {
+            if (d.isVirtual) return d;
         }
         return std::nullopt;
     }
@@ -335,33 +455,59 @@ namespace Mic
     struct Client::Impl
     {
         StatusCallback onStatus;
+        CalibrationCallback onCalibration;
         mutable std::mutex mutex;
+        std::mutex sendMutex;
         std::condition_variable cv;
         std::thread worker;
 
         bool running{ false };
         std::atomic<bool> stopRequested{ false };
         std::atomic<float> gain{ 1.0f };
+        std::atomic<bool> muted{ false };
+        std::atomic<bool> forceNext{ false };
+        std::atomic<bool> pauseReconnect{ false };
+
+        // 3-second local gain calibration state (raw PCM before gain)
+        std::atomic<bool> calibrating{ false };
+        std::chrono::steady_clock::time_point calibEnd{};
+        double calibSumSq{ 0.0 };
+        double calibPeak{ 0.0 };
+        uint64_t calibSamples{ 0 };
 
         std::wstring hostPort;
         std::wstring token;
+        std::wstring clientId;
         std::wstring deviceName{ L"CABLE Input" };
 
         SOCKET activeSocket{ INVALID_SOCKET };
-        std::wstring status{ L"已关闭" };
-        bool streaming{ false };
+        StatusInfo status{};
 
-        void SetStatus(std::wstring const& text, bool isStreaming)
+        void SetStatus(std::wstring const& text, bool isStreaming, bool isBusy = false)
         {
             StatusCallback cb;
+            StatusInfo next{ text, isStreaming, isBusy };
             {
                 std::lock_guard lock(mutex);
-                if (status == text && streaming == isStreaming) return;
-                status = text;
-                streaming = isStreaming;
+                if (status.text == next.text && status.streaming == next.streaming && status.busy == next.busy)
+                    return;
+                status = next;
                 cb = onStatus;
             }
-            if (cb) cb(text, isStreaming);
+            if (cb) cb(next);
+        }
+
+        void SendControlFrame(uint8_t cmd)
+        {
+            SOCKET s = INVALID_SOCKET;
+            {
+                std::lock_guard lock(mutex);
+                s = activeSocket;
+            }
+            if (s == INVALID_SOCKET) return;
+            uint8_t frame[4]{ cmd, 0, 0, 0 };
+            std::lock_guard slock(sendMutex);
+            SendAll(s, reinterpret_cast<char const*>(frame), sizeof(frame));
         }
 
         void CloseActiveSocket()
@@ -382,23 +528,32 @@ namespace Mic
         void SleepInterruptible(int ms)
         {
             std::unique_lock lock(mutex);
-            cv.wait_for(lock, std::chrono::milliseconds(ms), [this] { return stopRequested.load(); });
+            cv.wait_for(lock, std::chrono::milliseconds(ms), [this] {
+                return stopRequested.load() || forceNext.load();
+            });
+        }
+
+        void WaitWhilePausedReconnect()
+        {
+            std::unique_lock lock(mutex);
+            cv.wait(lock, [this] {
+                return stopRequested.load() || !pauseReconnect.load() || forceNext.load();
+            });
         }
 
         void StopWorker()
         {
             stopRequested.store(true);
+            pauseReconnect.store(false);
+            calibrating.store(false);
             CloseActiveSocket();
             cv.notify_all();
-            if (worker.joinable())
-            {
-                worker.join();
-            }
+            if (worker.joinable()) worker.join();
             running = false;
             stopRequested.store(false);
         }
 
-        void RunLoop(std::wstring hp, std::wstring tk, std::wstring devName)
+        void RunLoop(std::wstring hp, std::wstring tk, std::wstring cid, std::wstring devName)
         {
             std::string host;
             uint16_t port = Lan::kDefaultPort;
@@ -413,14 +568,23 @@ namespace Mic
                 SetStatus(L"未配置配对 Token", false);
                 return;
             }
+            std::string clientIdUtf8 = Config::WideToUtf8(cid);
+            if (clientIdUtf8.empty()) clientIdUtf8 = "winpc";
+            std::string hostNameUtf8 = LocalHostNameUtf8();
 
             Log::Line(L"MicClient started for " + hp);
             while (!stopRequested.load())
             {
+                if (pauseReconnect.load() && !forceNext.load())
+                {
+                    WaitWhilePausedReconnect();
+                    if (stopRequested.load()) break;
+                }
+
                 auto cable = FindVirtualCable(devName);
                 if (!cable)
                 {
-                    SetStatus(L"未检测到 VB-CABLE 虚拟声卡（请安装并启用 CABLE Input）", false);
+                    SetStatus(L"未检测到虚拟声卡（请安装并启用 VB-CABLE）", false);
                     SleepInterruptible(4000);
                     continue;
                 }
@@ -447,9 +611,11 @@ namespace Mic
                     activeSocket = s;
                 }
 
-                int retryPauseMs = PumpSession(s, tokenUtf8, *cable);
+                bool doForce = forceNext.exchange(false);
+                pauseReconnect.store(false);
+                int retryPauseMs = PumpSession(s, tokenUtf8, clientIdUtf8, hostNameUtf8, doForce, *cable);
                 CloseActiveSocket();
-                if (!stopRequested.load())
+                if (!stopRequested.load() && retryPauseMs > 0 && !pauseReconnect.load())
                 {
                     SleepInterruptible(retryPauseMs);
                 }
@@ -457,13 +623,24 @@ namespace Mic
             Log::Line(L"MicClient stopped");
         }
 
-        int PumpSession(SOCKET s, std::string const& tokenUtf8, OutputDevice const& cable)
+        int PumpSession(
+            SOCKET s,
+            std::string const& tokenUtf8,
+            std::string const& clientIdUtf8,
+            std::string const& hostNameUtf8,
+            bool force,
+            OutputDevice const& cable)
         {
-            std::string req = "MIC_STREAM " + tokenUtf8 + "\n";
-            if (!SendAll(s, req.data(), req.size()))
+            std::string req = "MIC_STREAM " + tokenUtf8 + " " + clientIdUtf8 + " " + hostNameUtf8;
+            if (force) req += " FORCE";
+            req += "\n";
             {
-                SetStatus(L"握手发送失败，正在重试...", false);
-                return 2000;
+                std::lock_guard slock(sendMutex);
+                if (!SendAll(s, req.data(), req.size()))
+                {
+                    SetStatus(L"握手发送失败，正在重试...", false);
+                    return 2000;
+                }
             }
 
             uint8_t tag[4]{};
@@ -496,7 +673,15 @@ namespace Mic
                     SetStatus(L"显示器录音权限未授予或麦克风不可用", false);
                     return 4000;
                 }
-                SetStatus(L"显示器不支持麦克风推流（请升级伴侣 App）", false);
+                if (errLine.rfind("GPMIC_BUSY", 0) == 0)
+                {
+                    std::string owner = errLine.size() > 11 ? errLine.substr(11) : "";
+                    std::wstring ownerW = owner.empty() ? L"其他设备" : Config::Utf8ToWide(owner);
+                    pauseReconnect.store(true);
+                    SetStatus(L"麦克风正被「" + ownerW + L"」占用", false, true);
+                    return 0;
+                }
+                SetStatus(L"显示器不支持新版麦克风协议（请升级伴侣 App）", false);
                 return 5000;
             }
 
@@ -526,31 +711,121 @@ namespace Mic
                 return 4000;
             }
 
-            size_t chunkBytes = static_cast<size_t>(rate / 50 * channels * (bits / 8));
-            std::vector<uint8_t> pcm(chunkBytes);
+            // If user persisted muted state, immediately tell TV to release AudioRecord.
+            bool lastSentMuted = muted.load();
+            if (lastSentMuted)
+            {
+                SendControlFrame(kCmdPause);
+                SetStatus(L"已静音（电视端已停录）", false);
+            }
+
+            std::vector<uint8_t> pcm;
             bool announced = false;
+            bool wasMuted = lastSentMuted;
 
             while (!stopRequested.load())
             {
-                if (!RecvExact(s, pcm.data(), chunkBytes)) break;
+                bool curMuted = muted.load();
+                if (curMuted != wasMuted)
+                {
+                    wasMuted = curMuted;
+                    if (curMuted)
+                    {
+                        player.FlushSilence();
+                        SetStatus(L"已静音（电视端已停录）", false);
+                    }
+                }
+
+                uint8_t fHdr[4]{};
+                if (!RecvExact(s, fHdr, 4)) break;
                 if (stopRequested.load()) break;
 
-                float g = gain.load(std::memory_order_relaxed);
-                if (g != 1.0f) ApplyGain16(pcm.data(), chunkBytes, g);
+                uint8_t fType = fHdr[0];
+                uint32_t fLen = (static_cast<uint32_t>(fHdr[1]) << 16)
+                              | (static_cast<uint32_t>(fHdr[2]) << 8)
+                              | static_cast<uint32_t>(fHdr[3]);
+                if (fLen > 65536) break;
 
-                if (!player.Write(pcm.data(), chunkBytes))
+                if (fLen > 0)
+                {
+                    pcm.resize(fLen);
+                    if (!RecvExact(s, pcm.data(), fLen)) break;
+                    if (stopRequested.load()) break;
+                }
+
+                if (fType == kFramePreempted)
+                {
+                    pauseReconnect.store(true);
+                    SetStatus(L"麦克风已被其他设备接管", false, true);
+                    return 0;
+                }
+                if (fType == kFrameHeartbeat)
+                {
+                    if (muted.load())
+                    {
+                        SetStatus(L"已静音（电视端已停录）", false);
+                    }
+                    continue;
+                }
+                if (fType != kFramePcm || fLen == 0) continue;
+
+                // 3-second gain calibration on raw pre-gain PCM
+                if (calibrating.load())
+                {
+                    for (size_t i = 0; i + 1 < fLen; i += 2)
+                    {
+                        int16_t sample = static_cast<int16_t>(
+                            static_cast<uint16_t>(pcm[i]) | (static_cast<uint16_t>(pcm[i + 1]) << 8));
+                        double norm = std::fabs(static_cast<double>(sample) / 32768.0);
+                        calibSumSq += norm * norm;
+                        if (norm > calibPeak) calibPeak = norm;
+                        calibSamples++;
+                    }
+                    if (std::chrono::steady_clock::now() >= calibEnd)
+                    {
+                        calibrating.store(false);
+                        CalibrationResult res{};
+                        double peakDb = calibPeak > 1e-6 ? 20.0 * std::log10(calibPeak) : -120.0;
+                        double rms = calibSamples > 0 ? std::sqrt(calibSumSq / static_cast<double>(calibSamples)) : 0.0;
+                        double rmsDb = rms > 1e-6 ? 20.0 * std::log10(rms) : -120.0;
+                        if (peakDb < -45.0 || rmsDb < -60.0)
+                        {
+                            res.ok = false;
+                            res.message = L"未检测到有效人声，请检查显示器麦克风或录音权限";
+                        }
+                        else
+                        {
+                            int recDb = std::clamp(static_cast<int>(std::lround(-16.0 - rmsDb)), 0, 36);
+                            res.ok = true;
+                            res.recommendedDb = recDb;
+                            res.message = L"校准完成：已自动设为 +" + std::to_wstring(recDb) + L" dB";
+                        }
+                        if (onCalibration) onCalibration(res);
+                    }
+                }
+
+                if (muted.load())
+                {
+                    // Drop residual in-flight PCM frames immediately while muted.
+                    continue;
+                }
+
+                float g = gain.load(std::memory_order_relaxed);
+                if (g != 1.0f) ApplyGain16(pcm.data(), fLen, g);
+
+                if (!player.Write(pcm.data(), fLen))
                 {
                     SetStatus(L"虚拟声卡写入失败，正在重连...", false);
                     return 2500;
                 }
-                if (!announced)
+                if (!announced || wasMuted)
                 {
                     announced = true;
                     SetStatus(L"推流中 · " + std::to_wstring(rate / 1000) + L" kHz → " + cable.name, true);
                 }
             }
 
-            if (!stopRequested.load())
+            if (!stopRequested.load() && !pauseReconnect.load())
             {
                 SetStatus(announced ? L"连接已断开，正在重连..." : L"未收到音频数据，正在重试...", false);
             }
@@ -558,10 +833,11 @@ namespace Mic
         }
     };
 
-    Client::Client(StatusCallback onStatus)
+    Client::Client(StatusCallback onStatus, CalibrationCallback onCalibration)
         : m_impl(std::make_unique<Impl>())
     {
         m_impl->onStatus = std::move(onStatus);
+        m_impl->onCalibration = std::move(onCalibration);
     }
 
     Client::~Client()
@@ -573,11 +849,13 @@ namespace Mic
         bool enabled,
         std::wstring const& hostPort,
         std::wstring const& token,
+        std::wstring const& clientId,
         float gain,
+        bool muted,
         std::wstring const& deviceName)
     {
-        float clampedGain = std::clamp(gain, 0.25f, 64.0f);
-        m_impl->gain.store(clampedGain, std::memory_order_relaxed);
+        m_impl->gain.store(std::clamp(gain, 1.0f, 64.0f), std::memory_order_relaxed);
+        bool prevMuted = m_impl->muted.exchange(muted);
 
         if (!enabled)
         {
@@ -589,42 +867,79 @@ namespace Mic
         if (m_impl->running
             && m_impl->hostPort == hostPort
             && m_impl->token == token
+            && m_impl->clientId == clientId
             && m_impl->deviceName == effectiveDev)
         {
+            if (prevMuted != muted)
+            {
+                m_impl->SendControlFrame(muted ? kCmdPause : kCmdResume);
+            }
             return;
         }
 
         m_impl->StopWorker();
         m_impl->hostPort = hostPort;
         m_impl->token = token;
+        m_impl->clientId = clientId;
         m_impl->deviceName = effectiveDev;
         m_impl->running = true;
         m_impl->stopRequested.store(false);
-        m_impl->worker = std::thread([impl = m_impl.get(), hostPort, token, effectiveDev] {
-            impl->RunLoop(hostPort, token, effectiveDev);
+        m_impl->pauseReconnect.store(false);
+        m_impl->worker = std::thread([impl = m_impl.get(), hostPort, token, clientId, effectiveDev] {
+            impl->RunLoop(hostPort, token, clientId, effectiveDev);
         });
     }
 
     void Client::SetGain(float gain)
     {
-        m_impl->gain.store(std::clamp(gain, 0.25f, 64.0f), std::memory_order_relaxed);
+        m_impl->gain.store(std::clamp(gain, 1.0f, 64.0f), std::memory_order_relaxed);
+    }
+
+    void Client::SetMuted(bool muted)
+    {
+        bool prev = m_impl->muted.exchange(muted);
+        if (prev != muted && m_impl->running)
+        {
+            m_impl->SendControlFrame(muted ? kCmdPause : kCmdResume);
+            if (muted)
+            {
+                m_impl->SetStatus(L"已静音（电视端已停录）", false);
+            }
+        }
+    }
+
+    void Client::ForceTakeover()
+    {
+        if (!m_impl->running) return;
+        m_impl->forceNext.store(true);
+        m_impl->pauseReconnect.store(false);
+        m_impl->CloseActiveSocket();
+        m_impl->cv.notify_all();
+    }
+
+    void Client::StartCalibration()
+    {
+        if (!m_impl->running) return;
+        if (m_impl->muted.exchange(false))
+        {
+            m_impl->SendControlFrame(kCmdResume);
+        }
+        m_impl->calibSumSq = 0.0;
+        m_impl->calibPeak = 0.0;
+        m_impl->calibSamples = 0;
+        m_impl->calibEnd = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        m_impl->calibrating.store(true);
     }
 
     void Client::Stop()
     {
         m_impl->StopWorker();
-        m_impl->SetStatus(L"已关闭", false);
+        m_impl->SetStatus(L"已关闭", false, false);
     }
 
-    std::wstring Client::Status() const
+    StatusInfo Client::Status() const
     {
         std::lock_guard lock(m_impl->mutex);
         return m_impl->status;
-    }
-
-    bool Client::Streaming() const
-    {
-        std::lock_guard lock(m_impl->mutex);
-        return m_impl->streaming;
     }
 }

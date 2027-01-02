@@ -94,8 +94,10 @@ public:
     void CheckForUpdates(bool manual);
     void IgnoreAvailableUpdate();
 
-    // 独立局域网显示器麦克风快捷开关
-    void ToggleMicStream();
+    // Independent LAN display microphone controls (L3 mute, takeover, 3s calibration)
+    void ToggleMicMute();
+    void ForceTakeoverMic();
+    void StartMicCalibration();
 
 private:
     void Post(std::function<void()> callback);
@@ -223,17 +225,10 @@ private:
     std::wstring m_updateMessage;
 
     void SyncMicClient();
-    void UpdateMicTallyLight(bool active);
-    struct SavedScreenLight
-    {
-        int mode{ 4 };
-        int brightness{ 9 };
-        int temp{ 1 };
-        int color{ 0 };
-    };
     std::unique_ptr<Mic::Client> m_micClient;
     std::wstring m_micStatus{ L"已关闭" };
+    std::wstring m_micCalibMessage;
     bool m_micStreaming{ false };
-    bool m_micTallyActive{ false };
-    std::optional<SavedScreenLight> m_micTallySavedLight;
+    bool m_micBusy{ false };
+    bool m_micCalibrating{ false };
 };

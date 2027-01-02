@@ -501,6 +501,57 @@ StackPanel MainWindow::BuildQuickTab()
     tab.Children().Append(sectionLabel(L"音量"));
     tab.Children().Append(BuildVolumeRow());
 
+    // Optional pinned microphone mute row (hidden unless micEnabled && micPinQuick)
+    m_micRow = Grid();
+    m_micRow.ColumnSpacing(10);
+    m_micRow.Margin(Thickness{ 0, 2, 0, 0 });
+    m_micRow.Visibility(Visibility::Collapsed);
+    AddColumn(m_micRow, GridUnitType::Auto, 0);
+    AddColumn(m_micRow, GridUnitType::Star, 1);
+    AddColumn(m_micRow, GridUnitType::Auto, 0);
+
+    m_micIcon = FontIcon();
+    m_micIcon.Glyph(L"\uE720");
+    m_micIcon.FontSize(15);
+    m_micIcon.VerticalAlignment(VerticalAlignment::Center);
+    m_secondaryIcons.push_back(m_micIcon);
+    m_micRow.Children().Append(m_micIcon);
+
+    StackPanel micTextStack;
+    micTextStack.Spacing(1);
+    micTextStack.VerticalAlignment(VerticalAlignment::Center);
+
+    TextBlock micTitle;
+    micTitle.Text(L"显示器麦克风");
+    micTitle.FontSize(12.5);
+    m_primaryTexts.push_back(micTitle);
+    micTextStack.Children().Append(micTitle);
+
+    m_micStatusLabel = TextBlock();
+    m_micStatusLabel.Text(L"已静音");
+    m_micStatusLabel.FontSize(11);
+    m_micStatusLabel.TextTrimming(TextTrimming::CharacterEllipsis);
+    m_secondaryTexts.push_back(m_micStatusLabel);
+    micTextStack.Children().Append(m_micStatusLabel);
+
+    Grid::SetColumn(micTextStack, 1);
+    m_micRow.Children().Append(micTextStack);
+
+    m_micToggleBtn = ToggleButton();
+    m_micToggleBtn.Content(box_value(L"开麦"));
+    m_micToggleBtn.FontSize(12);
+    m_micToggleBtn.MinWidth(74);
+    m_micToggleBtn.Padding(Thickness{ 10, 5, 10, 5 });
+    m_micToggleBtn.CornerRadius(CornerRadius{ 6, 6, 6, 6 });
+    m_micToggleBtn.VerticalAlignment(VerticalAlignment::Center);
+    ToolTipService::SetToolTip(m_micToggleBtn, box_value(L"一键静音/开麦（可在设置 → TV 专区取消固定或配置快捷键）"));
+    m_micToggleBtn.Click([this](auto const&, auto const&) {
+        if (!m_syncingControls) m_send(TrayProtocol::Command::ToggleMicMute, 0);
+    });
+    Grid::SetColumn(m_micToggleBtn, 2);
+    m_micRow.Children().Append(m_micToggleBtn);
+    tab.Children().Append(m_micRow);
+
     return tab;
 }
 
@@ -1495,6 +1546,39 @@ void MainWindow::UpdateQuickControls()
     if (m_backlightSlider) m_backlightSlider.IsEnabled(online);
     if (m_volumeSlider) m_volumeSlider.IsEnabled(online);
     if (m_muteButton) m_muteButton.IsEnabled(online);
+
+    if (m_micRow)
+    {
+        bool showMic = m_state.micEnabled && m_state.micPinQuick;
+        auto targetVis = showMic ? Visibility::Visible : Visibility::Collapsed;
+        bool visChanged = (m_micRow.Visibility() != targetVis);
+        m_micRow.Visibility(targetVis);
+        if (showMic)
+        {
+            if (m_micToggleBtn)
+            {
+                bool activeUnmuted = !m_state.micMuted && !m_state.micBusy;
+                m_micToggleBtn.IsEnabled(!m_state.micBusy);
+                m_micToggleBtn.IsChecked(activeUnmuted);
+                m_micToggleBtn.Content(box_value(m_state.micMuted ? L"已静音" : (m_state.micStreaming ? L"开麦中" : L"连接中")));
+            }
+            if (m_micStatusLabel)
+            {
+                std::wstring st(m_state.micStatus);
+                m_micStatusLabel.Text(hstring(st.empty() ? (m_state.micMuted ? L"已静音" : L"正在连接…") : st));
+            }
+            if (m_micIcon)
+            {
+                m_micIcon.Glyph(m_state.micMuted ? L"\uF781" : L"\uE720");
+                m_micIcon.Foreground(Ui::Brush(
+                    (!m_state.micMuted && m_state.micStreaming) ? m_palette.Online : m_palette.SecondaryText));
+            }
+        }
+        if (visChanged && m_appWindow && m_appWindow.IsVisible())
+        {
+            ResizeToFitContent();
+        }
+    }
 }
 
 void MainWindow::UpdatePictureControls()

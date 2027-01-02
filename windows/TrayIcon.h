@@ -20,6 +20,13 @@ enum class TrayVisualState
     AdbMissing,
 };
 
+enum class TrayMicBadge
+{
+    None,
+    Live,
+    Muted,
+};
+
 struct TrayPresetMenuEntry
 {
     std::string id;
@@ -41,7 +48,7 @@ public:
         std::function<void(int)> onCommand,
         std::function<void(std::string const&)> onPresetSelect);
     void Remove();
-    void SetVisualState(TrayVisualState state, std::wstring const& tooltip);
+    void SetVisualState(TrayVisualState state, std::wstring const& tooltip, TrayMicBadge micBadge = TrayMicBadge::None);
     void SetPresetMenuEntries(std::vector<TrayPresetMenuEntry> entries);
     HWND Window() const { return m_window; }
     static bool GetIconRect(HWND window, RECT& rect);
@@ -58,6 +65,7 @@ private:
     HWND m_window{ nullptr };
     HICON m_icon{ nullptr };
     TrayVisualState m_state{ TrayVisualState::NotConfigured };
+    TrayMicBadge m_micBadge{ TrayMicBadge::None };
     std::wstring m_tooltip{ L"GProControl" };
     bool m_installed{ false };
     bool m_darkTaskbar{ false };

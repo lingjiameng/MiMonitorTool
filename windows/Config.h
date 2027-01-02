@@ -50,6 +50,23 @@ namespace Config
     std::string IgnoredUpdateVersion();
     bool SetIgnoredUpdateVersion(std::string const& version);
 
+    // Optional independent TV microphone streaming (default OFF)
+    bool MicStreamEnabled();
+    bool SetMicStreamEnabled(bool enabled);
+    bool MicStreamMuted();
+    bool SetMicStreamMuted(bool muted);
+    int MicStreamGainPercent(); // 100..25119 (0 dB .. +48 dB), default 1600 (+24 dB)
+    bool SetMicStreamGainPercent(int percent);
+    std::wstring MicStreamDevice();
+    bool SetMicStreamDevice(std::wstring const& deviceName);
+    bool MicStreamPinQuick();
+    bool SetMicStreamPinQuick(bool pinned);
+    uint32_t MicStreamHotkeyMod();
+    bool SetMicStreamHotkeyMod(uint32_t mod);
+    uint32_t MicStreamHotkeyVk();
+    bool SetMicStreamHotkeyVk(uint32_t vk);
+    std::wstring MicStreamClientId();
+
     // Paths under %LOCALAPPDATA%\GProControl
     std::wstring AppDataDirectory();
     std::string PresetsFilePathUtf8();

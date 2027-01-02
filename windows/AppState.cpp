@@ -70,7 +70,10 @@ AppState::AppState(Dispatch dispatch) : m_dispatch(std::move(dispatch))
     }
 }
 
-AppState::~AppState() = default;
+AppState::~AppState()
+{
+    if (m_micClient) m_micClient->Stop();
+}
 
 TrayProtocol::Snapshot AppState::Snapshot() const
 {
@@ -113,6 +116,15 @@ TrayProtocol::Snapshot AppState::Snapshot() const
     wcsncpy_s(snap.latestVersion, Config::Utf8ToWide(m_latestVersion).c_str(), _TRUNCATE);
     wcsncpy_s(snap.updateUrl, m_updateUrl.c_str(), _TRUNCATE);
     wcsncpy_s(snap.updateMessage, m_updateMessage.c_str(), _TRUNCATE);
+    snap.micEnabled = Config::MicStreamEnabled();
+    snap.micStreaming = m_micStreaming;
+    snap.micMuted = Config::MicStreamMuted();
+    snap.micBusy = m_micBusy;
+    snap.micRetryPaused = m_micRetryPaused;
+    snap.micPinQuick = Config::MicStreamPinQuick();
+    snap.micCalibrating = m_micCalibrating;
+    wcsncpy_s(snap.micStatus, m_micStatus.c_str(), _TRUNCATE);
+    wcsncpy_s(snap.micCalibMessage, m_micCalibMessage.c_str(), _TRUNCATE);
     return snap;
 }
 
@@ -239,10 +251,136 @@ bool AppState::UpdateResolvedModel()
     return changed;
 }
 
+void AppState::SyncMicClient()
+{
+    bool enabled = Config::MicStreamEnabled();
+    if (!enabled)
+    {
+        if (m_micClient)
+        {
+            m_micClient->Stop();
+            m_micClient.reset();
+        }
+        m_micStatus = L"已关闭";
+        m_micStreaming = false;
+        m_micBusy = false;
+        m_micRetryPaused = false;
+        m_micCalibrating = false;
+        m_micCalibMessage.clear();
+        return;
+    }
+
+    if (!m_micClient)
+    {
+        std::weak_ptr<AppState> weak = weak_from_this();
+        m_micClient = std::make_unique<Mic::Client>(
+            [weak](Mic::StatusInfo const& info) {
+                if (auto self = weak.lock())
+                {
+                    self->Post([weak, info] {
+                        if (auto s = weak.lock())
+                        {
+                            s->m_micStatus = info.text;
+                            s->m_micStreaming = info.streaming;
+                            s->m_micBusy = info.busy;
+                            s->m_micRetryPaused = info.retryPaused;
+                            s->Notify();
+                        }
+                    });
+                }
+            },
+            [weak](Mic::CalibrationResult const& res) {
+                if (auto self = weak.lock())
+                {
+                    self->Post([weak, res] {
+                        if (auto s = weak.lock())
+                        {
+                            s->m_micCalibrating = false;
+                            s->m_micCalibMessage = res.message;
+                            if (res.ok)
+                            {
+                                int pct = static_cast<int>(std::lround(100.0 * std::pow(10.0, res.recommendedDb / 20.0)));
+                                Config::SetMicStreamGainPercent(pct);
+                                if (s->m_micClient)
+                                    s->m_micClient->SetGain(static_cast<float>(Config::MicStreamGainPercent()) / 100.0f);
+                            }
+                            s->Notify();
+                        }
+                    });
+                }
+            });
+    }
+
+    std::wstring hostPort = Config::LanAddress().value_or(L"");
+    float gain = static_cast<float>(Config::MicStreamGainPercent()) / 100.0f;
+    m_micClient->Configure(
+        true,
+        hostPort,
+        Config::BleToken(),
+        Config::MicStreamClientId(),
+        gain,
+        Config::MicStreamMuted(),
+        Config::MicStreamDevice());
+}
+
+void AppState::ToggleMicMute()
+{
+    if (!Config::MicStreamEnabled()) return;
+    bool nextMuted = !Config::MicStreamMuted();
+    Config::SetMicStreamMuted(nextMuted);
+    if (m_micClient)
+    {
+        m_micClient->SetMuted(nextMuted);
+    }
+    if (nextMuted)
+    {
+        ShowActionHud(L"显示器麦克风 · 已静音", L"电视端已停止录音，按快捷键可随时开麦");
+    }
+    else
+    {
+        ShowActionHud(L"显示器麦克风 · 已开麦", L"正在恢复显示器麦克风收音");
+    }
+    Notify();
+}
+
+void AppState::ForceTakeoverMic()
+{
+    if (!Config::MicStreamEnabled() || !m_micClient) return;
+    m_micBusy = false;
+    m_micRetryPaused = false;
+    m_micStatus = L"正在接管显示器麦克风...";
+    m_micClient->ForceTakeover();
+    Notify();
+}
+
+void AppState::RetryMic()
+{
+    if (!Config::MicStreamEnabled() || !m_micClient) return;
+    m_micBusy = false;
+    m_micRetryPaused = false;
+    m_micStatus = L"正在连接显示器麦克风...";
+    m_micClient->Retry();
+    Notify();
+}
+
+void AppState::StartMicCalibration()
+{
+    if (!Config::MicStreamEnabled() || !m_micClient) return;
+    if (Config::MicStreamMuted())
+    {
+        Config::SetMicStreamMuted(false);
+    }
+    m_micCalibrating = true;
+    m_micCalibMessage = L"校准中（3 秒）：请按平时坐姿正常说一句话…";
+    m_micClient->StartCalibration();
+    Notify();
+}
+
 void AppState::ReloadSettings()
 {
     UpdateResolvedModel();
     PollWindowsHdr();
+    SyncMicClient();
     Notify();
 }
 
@@ -530,6 +668,7 @@ void AppState::DeviceChanged()
     m_bleError = Ble::Error::None;
     CancelDrags();
     m_volumeHoldUntil = m_backlightHoldUntil = {};
+    SyncMicClient();
     Notify();
     Refresh();
 }

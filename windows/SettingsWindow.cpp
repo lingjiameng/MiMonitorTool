@@ -16,6 +16,7 @@
 #include "Adb.h"
 #include "Config.h"
 #include "Log.h"
+#include "MicClient.h"
 #include "NetworkScan.h"
 #include "Startup.h"
 #include "SystemBrightnessMonitor.h"
@@ -2060,7 +2061,387 @@ StackPanel SettingsWindow::BuildTvTab()
     apkCard.Child(apkCardBody);
     tab.Children().Append(apkCard);
 
+    // 3. Independent Display Microphone Card (default OFF, multiplexed on TCP 27892)
+    Border micCard;
+    micCard.Background(cardBg);
+    micCard.BorderBrush(cardBorder);
+    micCard.BorderThickness(Thickness{ 1, 1, 1, 1 });
+    micCard.CornerRadius(CornerRadius{ 8, 8, 8, 8 });
+    micCard.Padding(Thickness{ 12, 10, 12, 10 });
+
+    StackPanel micBody;
+    micBody.Spacing(8);
+
+    Grid micHeader;
+    AddCol(micHeader, GridUnitType::Star, 1);
+    AddCol(micHeader, GridUnitType::Auto, 0);
+
+    TextBlock micTitle;
+    micTitle.Text(L"显示器麦克风");
+    micTitle.FontSize(13);
+    micTitle.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+    micHeader.Children().Append(micTitle);
+
+    TextBlock micTag;
+    micTag.Text(L"独立模块");
+    micTag.FontSize(12);
+    micTag.Foreground(secondaryBrush);
+    micTag.VerticalAlignment(VerticalAlignment::Center);
+    Grid::SetColumn(micTag, 1);
+    micHeader.Children().Append(micTag);
+    micBody.Children().Append(micHeader);
+
+    Grid micToggleRow;
+    micToggleRow.ColumnSpacing(10);
+    AddCol(micToggleRow, GridUnitType::Star, 1);
+    AddCol(micToggleRow, GridUnitType::Auto, 0);
+
+    StackPanel micDescBox;
+    micDescBox.Spacing(2);
+    TextBlock micDesc;
+    micDesc.Text(L"启用显示器麦克风");
+    micDesc.FontSize(13);
+    micDescBox.Children().Append(micDesc);
+
+    TextBlock micHint;
+    micHint.Text(L"需先在显示器伴侣 App 手动开启总开关；关闭本开关即彻底断联，零后台占用。");
+    micHint.FontSize(12);
+    micHint.TextWrapping(TextWrapping::Wrap);
+    micHint.Foreground(secondaryBrush);
+    micDescBox.Children().Append(micHint);
+    micToggleRow.Children().Append(micDescBox);
+
+    m_tvMicSwitch = ToggleSwitch();
+    m_tvMicSwitch.OnContent(box_value(L"开启"));
+    m_tvMicSwitch.OffContent(box_value(L"关闭"));
+    m_tvMicSwitch.MinWidth(0);
+    m_tvMicSwitch.VerticalAlignment(VerticalAlignment::Center);
+    m_tvMicSwitch.Toggled([this](auto const&, auto const&) {
+        if (m_syncingMic) return;
+        bool on = m_tvMicSwitch.IsOn();
+        Config::SetMicStreamEnabled(on);
+        if (m_tvMicDetailsPanel)
+        {
+            m_tvMicDetailsPanel.Visibility(on ? Visibility::Visible : Visibility::Collapsed);
+            if (IsVisible()) ResizeToContent();
+        }
+        if (OnReloadSettings) OnReloadSettings();
+    });
+    Grid::SetColumn(m_tvMicSwitch, 1);
+    micToggleRow.Children().Append(m_tvMicSwitch);
+    micBody.Children().Append(micToggleRow);
+
+    // Collapsible details panel: hidden completely when L2 switch is OFF
+    m_tvMicDetailsPanel = StackPanel();
+    m_tvMicDetailsPanel.Spacing(8);
+    m_tvMicDetailsPanel.Visibility(Config::MicStreamEnabled() ? Visibility::Visible : Visibility::Collapsed);
+
+    Border micDivider;
+    micDivider.Height(1);
+    micDivider.Background(cardBorder);
+    m_tvMicDetailsPanel.Children().Append(micDivider);
+
+    // Row 1: Live status + L3 Mute/Unmute action button + Takeover button (when busy)
+    Grid micStatusActionRow;
+    micStatusActionRow.ColumnSpacing(8);
+    AddCol(micStatusActionRow, GridUnitType::Star, 1);
+    AddCol(micStatusActionRow, GridUnitType::Auto, 0);
+    AddCol(micStatusActionRow, GridUnitType::Auto, 0);
+
+    m_tvMicStatusText = TextBlock();
+    m_tvMicStatusText.Text(L"状态：已关闭");
+    m_tvMicStatusText.FontSize(12);
+    m_tvMicStatusText.TextWrapping(TextWrapping::Wrap);
+    m_tvMicStatusText.Foreground(secondaryBrush);
+    m_tvMicStatusText.VerticalAlignment(VerticalAlignment::Center);
+    micStatusActionRow.Children().Append(m_tvMicStatusText);
+
+    m_tvMicTakeoverBtn = Button();
+    m_tvMicTakeoverBtn.Content(box_value(L"接管麦克风"));
+    m_tvMicTakeoverBtn.Visibility(Visibility::Collapsed);
+    m_tvMicTakeoverBtn.VerticalAlignment(VerticalAlignment::Center);
+    m_tvMicTakeoverBtn.Click([this](auto const&, auto const&) {
+        if (m_micActionIsRetry)
+        {
+            if (OnRetryMic) OnRetryMic();
+        }
+        else
+        {
+            if (OnForceTakeoverMic) OnForceTakeoverMic();
+        }
+    });
+    Grid::SetColumn(m_tvMicTakeoverBtn, 1);
+    micStatusActionRow.Children().Append(m_tvMicTakeoverBtn);
+
+    m_tvMicMuteBtn = Button();
+    m_tvMicMuteBtn.Content(box_value(L"静音"));
+    m_tvMicMuteBtn.MinWidth(68);
+    m_tvMicMuteBtn.VerticalAlignment(VerticalAlignment::Center);
+    m_tvMicMuteBtn.Click([this](auto const&, auto const&) {
+        if (OnToggleMicMute) OnToggleMicMute();
+    });
+    Grid::SetColumn(m_tvMicMuteBtn, 2);
+    micStatusActionRow.Children().Append(m_tvMicMuteBtn);
+    m_tvMicDetailsPanel.Children().Append(micStatusActionRow);
+
+    // Row 2: Software gain (0..+48 dB) + 3-second calibration button
+    auto gainPctToDb = [](int pct) -> int {
+        double clamped = std::clamp(static_cast<double>(pct), 100.0, 25119.0);
+        return std::clamp(static_cast<int>(std::lround(20.0 * std::log10(clamped / 100.0))), 0, 48);
+    };
+    auto gainDbToPct = [](int db) -> int {
+        int c = std::clamp(db, 0, 48);
+        return std::clamp(static_cast<int>(std::lround(100.0 * std::pow(10.0, c / 20.0))), 100, 25119);
+    };
+    auto formatGainDb = [](int db) -> std::wstring {
+        wchar_t buf[32]{};
+        swprintf_s(buf, L"+%d dB", db);
+        return buf;
+    };
+
+    Grid micGainRow;
+    micGainRow.ColumnSpacing(8);
+    AddCol(micGainRow, GridUnitType::Auto, 0);
+    AddCol(micGainRow, GridUnitType::Star, 1);
+    AddCol(micGainRow, GridUnitType::Auto, 0);
+    AddCol(micGainRow, GridUnitType::Auto, 0);
+
+    TextBlock gainLbl;
+    gainLbl.Text(L"软件增益");
+    gainLbl.FontSize(12);
+    gainLbl.Foreground(secondaryBrush);
+    gainLbl.VerticalAlignment(VerticalAlignment::Center);
+    micGainRow.Children().Append(gainLbl);
+
+    int initDb = gainPctToDb(Config::MicStreamGainPercent());
+    m_tvMicGainSlider = Slider();
+    m_tvMicGainSlider.Minimum(0);
+    m_tvMicGainSlider.Maximum(48);
+    m_tvMicGainSlider.StepFrequency(1);
+    m_tvMicGainSlider.Value(initDb);
+    m_tvMicGainSlider.VerticalAlignment(VerticalAlignment::Center);
+    ToolTipService::SetToolTip(m_tvMicGainSlider,
+        box_value(L"已内置软限幅防爆音；增益过高会同步放大环境底噪，建议优先使用「3 秒校准」"));
+    m_tvMicGainSlider.ValueChanged([this, gainDbToPct, formatGainDb](auto const&, RangeBaseValueChangedEventArgs const& e) {
+        int db = std::clamp(static_cast<int>(std::lround(e.NewValue())), 0, 48);
+        if (m_tvMicGainText) m_tvMicGainText.Text(hstring(formatGainDb(db)));
+        if (m_syncingMic) return;
+        Config::SetMicStreamGainPercent(gainDbToPct(db));
+        if (OnReloadSettings) OnReloadSettings();
+    });
+    Grid::SetColumn(m_tvMicGainSlider, 1);
+    micGainRow.Children().Append(m_tvMicGainSlider);
+
+    m_tvMicGainText = TextBlock();
+    m_tvMicGainText.Text(hstring(formatGainDb(initDb)));
+    m_tvMicGainText.FontSize(12);
+    m_tvMicGainText.MinWidth(44);
+    m_tvMicGainText.TextAlignment(TextAlignment::Right);
+    m_tvMicGainText.VerticalAlignment(VerticalAlignment::Center);
+    Grid::SetColumn(m_tvMicGainText, 2);
+    micGainRow.Children().Append(m_tvMicGainText);
+
+    m_tvMicCalibBtn = Button();
+    m_tvMicCalibBtn.Content(box_value(L"3 秒校准"));
+    m_tvMicCalibBtn.VerticalAlignment(VerticalAlignment::Center);
+    m_tvMicCalibBtn.Click([this](auto const&, auto const&) {
+        if (OnStartMicCalibration) OnStartMicCalibration();
+    });
+    Grid::SetColumn(m_tvMicCalibBtn, 3);
+    micGainRow.Children().Append(m_tvMicCalibBtn);
+    m_tvMicDetailsPanel.Children().Append(micGainRow);
+
+    m_tvMicCalibText = TextBlock();
+    m_tvMicCalibText.FontSize(12);
+    m_tvMicCalibText.TextWrapping(TextWrapping::Wrap);
+    m_tvMicCalibText.Foreground(secondaryBrush);
+    m_tvMicCalibText.Visibility(Visibility::Collapsed);
+    m_tvMicDetailsPanel.Children().Append(m_tvMicCalibText);
+
+    // Row 3: Virtual cable selector (full MMDevice names, virtual devices first) + refresh + download
+    Grid micDevRow;
+    micDevRow.ColumnSpacing(8);
+    AddCol(micDevRow, GridUnitType::Auto, 0);
+    AddCol(micDevRow, GridUnitType::Star, 1);
+    AddCol(micDevRow, GridUnitType::Auto, 0);
+    AddCol(micDevRow, GridUnitType::Auto, 0);
+
+    TextBlock devLbl;
+    devLbl.Text(L"虚拟声卡");
+    devLbl.FontSize(12);
+    devLbl.Foreground(secondaryBrush);
+    devLbl.VerticalAlignment(VerticalAlignment::Center);
+    micDevRow.Children().Append(devLbl);
+
+    m_tvMicDeviceCombo = ComboBox();
+    m_tvMicDeviceCombo.HorizontalAlignment(HorizontalAlignment::Stretch);
+    m_tvMicDeviceCombo.SelectionChanged([this](auto const&, auto const&) {
+        if (m_syncingMic) return;
+        int idx = m_tvMicDeviceCombo.SelectedIndex();
+        if (idx >= 0 && static_cast<size_t>(idx) < m_tvMicDeviceNames.size())
+        {
+            Config::SetMicStreamDevice(m_tvMicDeviceNames[static_cast<size_t>(idx)]);
+            if (OnReloadSettings) OnReloadSettings();
+        }
+    });
+    Grid::SetColumn(m_tvMicDeviceCombo, 1);
+    micDevRow.Children().Append(m_tvMicDeviceCombo);
+
+    Button probeCableBtn;
+    probeCableBtn.Content(box_value(L"刷新"));
+    probeCableBtn.VerticalAlignment(VerticalAlignment::Center);
+    probeCableBtn.Click([this](auto const&, auto const&) {
+        RefreshMicOutputDevices();
+    });
+    Grid::SetColumn(probeCableBtn, 2);
+    micDevRow.Children().Append(probeCableBtn);
+
+    Button dlCableBtn;
+    dlCableBtn.Content(box_value(L"下载 VB-CABLE"));
+    dlCableBtn.VerticalAlignment(VerticalAlignment::Center);
+    dlCableBtn.Click([](auto const&, auto const&) {
+        ShellExecuteW(nullptr, L"open", L"https://vb-audio.com/Cable/", nullptr, nullptr, SW_SHOWNORMAL);
+    });
+    Grid::SetColumn(dlCableBtn, 3);
+    micDevRow.Children().Append(dlCableBtn);
+    m_tvMicDetailsPanel.Children().Append(micDevRow);
+
+    // Row 4: Optional global mute hotkey + pin to Quick tab
+    Grid micShortcutRow;
+    micShortcutRow.ColumnSpacing(8);
+    AddCol(micShortcutRow, GridUnitType::Auto, 0);
+    AddCol(micShortcutRow, GridUnitType::Auto, 0);
+    AddCol(micShortcutRow, GridUnitType::Auto, 0);
+    AddCol(micShortcutRow, GridUnitType::Star, 1);
+
+    TextBlock hkLbl;
+    hkLbl.Text(L"静音快捷键");
+    hkLbl.FontSize(12);
+    hkLbl.Foreground(secondaryBrush);
+    hkLbl.VerticalAlignment(VerticalAlignment::Center);
+    micShortcutRow.Children().Append(hkLbl);
+
+    auto saveMicHotkey = [this] {
+        if (m_syncingMic || !m_tvMicHkModCombo || !m_tvMicHkKeyCombo) return;
+        int modIdx = m_tvMicHkModCombo.SelectedIndex();
+        int keyIdx = m_tvMicHkKeyCombo.SelectedIndex();
+        auto const& keys = KeyChoices();
+        uint32_t mod = (modIdx >= 0 && modIdx < static_cast<int>(std::size(kModChoices))) ? kModChoices[modIdx] : 0;
+        uint32_t vk = (keyIdx >= 0 && static_cast<size_t>(keyIdx) < keys.size()) ? keys[static_cast<size_t>(keyIdx)].vk : 0;
+        if (mod == 0 || vk == 0) { mod = 0; vk = 0; }
+        Config::SetMicStreamHotkeyMod(mod);
+        Config::SetMicStreamHotkeyVk(vk);
+        if (OnReloadSettings) OnReloadSettings();
+    };
+
+    m_tvMicHkModCombo = ComboBox();
+    m_tvMicHkModCombo.MinWidth(108);
+    for (wchar_t const* lbl : { L"无", L"Ctrl+Alt", L"Ctrl+Shift", L"Alt+Shift", L"Win+Shift" })
+        m_tvMicHkModCombo.Items().Append(box_value(lbl));
+    m_tvMicHkModCombo.SelectionChanged([saveMicHotkey](auto const&, auto const&) { saveMicHotkey(); });
+    Grid::SetColumn(m_tvMicHkModCombo, 1);
+    micShortcutRow.Children().Append(m_tvMicHkModCombo);
+
+    m_tvMicHkKeyCombo = ComboBox();
+    m_tvMicHkKeyCombo.MinWidth(72);
+    for (auto const& k : KeyChoices())
+        m_tvMicHkKeyCombo.Items().Append(box_value(k.label ? hstring(k.label) : hstring(KeyChoiceLabel(k.vk))));
+    m_tvMicHkKeyCombo.SelectionChanged([saveMicHotkey](auto const&, auto const&) { saveMicHotkey(); });
+    Grid::SetColumn(m_tvMicHkKeyCombo, 2);
+    micShortcutRow.Children().Append(m_tvMicHkKeyCombo);
+
+    m_tvMicPinQuickCheck = CheckBox();
+    m_tvMicPinQuickCheck.Content(box_value(L"固定到快捷页"));
+    m_tvMicPinQuickCheck.MinWidth(0);
+    m_tvMicPinQuickCheck.HorizontalAlignment(HorizontalAlignment::Right);
+    m_tvMicPinQuickCheck.VerticalAlignment(VerticalAlignment::Center);
+    auto onPinChanged = [this](auto const&, auto const&) {
+        if (m_syncingMic || !m_tvMicPinQuickCheck) return;
+        Config::SetMicStreamPinQuick(m_tvMicPinQuickCheck.IsChecked().GetBoolean());
+        if (OnReloadSettings) OnReloadSettings();
+    };
+    m_tvMicPinQuickCheck.Checked(onPinChanged);
+    m_tvMicPinQuickCheck.Unchecked(onPinChanged);
+    Grid::SetColumn(m_tvMicPinQuickCheck, 3);
+    micShortcutRow.Children().Append(m_tvMicPinQuickCheck);
+    m_tvMicDetailsPanel.Children().Append(micShortcutRow);
+
+    // Row 5: Virtual cable status & soft-limiter / privacy note
+    m_tvMicCableText = TextBlock();
+    m_tvMicCableText.FontSize(12);
+    m_tvMicCableText.TextWrapping(TextWrapping::Wrap);
+    m_tvMicCableText.Foreground(secondaryBrush);
+    m_tvMicDetailsPanel.Children().Append(m_tvMicCableText);
+
+    TextBlock micNote;
+    micNote.Text(L"已内置软限幅防爆音（增益过高会放大底噪，建议先用 3 秒校准）；安装 VB-CABLE 后在语音软件选择「CABLE Output」，建议仅在可信局域网使用。");
+    micNote.FontSize(11);
+    micNote.TextWrapping(TextWrapping::Wrap);
+    micNote.Foreground(secondaryBrush);
+    m_tvMicDetailsPanel.Children().Append(micNote);
+
+    micBody.Children().Append(m_tvMicDetailsPanel);
+    micCard.Child(micBody);
+    tab.Children().Append(micCard);
+
     return tab;
+}
+
+void SettingsWindow::RefreshMicOutputDevices()
+{
+    if (!m_tvMicDeviceCombo) return;
+    bool prevSync = m_syncingMic;
+    m_syncingMic = true;
+
+    m_tvMicDeviceCombo.Items().Clear();
+    m_tvMicDeviceNames.clear();
+
+    m_tvMicDeviceNames.push_back(L"CABLE Input");
+    m_tvMicDeviceCombo.Items().Append(box_value(L"自动匹配虚拟声卡（优先 VB-CABLE）"));
+
+    auto devices = Mic::ListOutputDevices();
+    for (auto const& d : devices)
+    {
+        m_tvMicDeviceNames.push_back(d.name);
+        std::wstring label = d.isVirtual ? d.name : (d.name + L"（实体设备，慎选）");
+        m_tvMicDeviceCombo.Items().Append(box_value(label));
+    }
+
+    std::wstring configured = Config::MicStreamDevice();
+    int selectedIdx = -1;
+    for (size_t i = 0; i < m_tvMicDeviceNames.size(); ++i)
+    {
+        if (m_tvMicDeviceNames[i] == configured)
+        {
+            selectedIdx = static_cast<int>(i);
+            break;
+        }
+    }
+    if (selectedIdx < 0)
+    {
+        if (configured.empty() || configured == L"CABLE Input")
+        {
+            selectedIdx = 0;
+        }
+        else
+        {
+            // Keep configured offline device visible rather than silently reverting display to auto.
+            selectedIdx = static_cast<int>(m_tvMicDeviceNames.size());
+            m_tvMicDeviceNames.push_back(configured);
+            m_tvMicDeviceCombo.Items().Append(box_value(configured + L"（当前未连接）"));
+        }
+    }
+    m_tvMicDeviceCombo.SelectedIndex(selectedIdx);
+
+    if (m_tvMicCableText)
+    {
+        auto dev = Mic::FindVirtualCable(configured);
+        m_tvMicCableText.Text(dev
+            ? hstring(L"虚拟声卡：已就绪（" + dev->name + L"）")
+            : L"虚拟声卡：未检测到 VB-CABLE（CABLE Input）或其他环回驱动");
+    }
+
+    m_syncingMic = prevSync;
 }
 
 void SettingsWindow::PrefillTvAdbAddress()
@@ -2556,6 +2937,68 @@ void SettingsWindow::ApplyState(
     if (m_versionText && state.currentVersion[0] != L'\0')
     {
         m_versionText.Text(hstring(L"当前版本 v" + std::wstring(state.currentVersion)));
+    }
+    if (m_tvMicStatusText)
+    {
+        std::wstring micSt(state.micStatus);
+        if (micSt.empty()) micSt = L"已关闭";
+        m_tvMicStatusText.Text(hstring(L"状态：" + micSt));
+    }
+    if (m_tvMicMuteBtn)
+    {
+        m_tvMicMuteBtn.IsEnabled(state.micEnabled && !state.micBusy && !state.micCalibrating);
+        m_tvMicMuteBtn.Content(box_value(state.micMuted ? L"开麦" : L"静音"));
+    }
+    if (m_tvMicTakeoverBtn)
+    {
+        if (state.micBusy)
+        {
+            m_micActionIsRetry = false;
+            m_tvMicTakeoverBtn.Content(box_value(L"接管麦克风"));
+            m_tvMicTakeoverBtn.Visibility(Visibility::Visible);
+        }
+        else if (state.micRetryPaused)
+        {
+            m_micActionIsRetry = true;
+            m_tvMicTakeoverBtn.Content(box_value(L"重试"));
+            m_tvMicTakeoverBtn.Visibility(Visibility::Visible);
+        }
+        else
+        {
+            m_micActionIsRetry = false;
+            m_tvMicTakeoverBtn.Visibility(Visibility::Collapsed);
+        }
+    }
+    if (m_tvMicCalibBtn)
+    {
+        m_tvMicCalibBtn.IsEnabled(state.micEnabled && !state.micBusy && !state.micCalibrating);
+        m_tvMicCalibBtn.Content(box_value(state.micCalibrating ? L"校准中…" : L"3 秒校准"));
+    }
+    if (m_tvMicCalibText)
+    {
+        std::wstring msg(state.micCalibMessage);
+        if (msg.empty())
+        {
+            m_tvMicCalibText.Visibility(Visibility::Collapsed);
+        }
+        else
+        {
+            m_tvMicCalibText.Text(hstring(msg));
+            m_tvMicCalibText.Visibility(Visibility::Visible);
+        }
+    }
+    if (m_tvMicGainSlider && !state.micCalibrating)
+    {
+        int gainPct = Config::MicStreamGainPercent();
+        int gainDb = std::clamp(static_cast<int>(std::lround(20.0 * std::log10(std::clamp(static_cast<double>(gainPct), 100.0, 25119.0) / 100.0))), 0, 48);
+        if (static_cast<int>(std::lround(m_tvMicGainSlider.Value())) != gainDb)
+        {
+            bool prevSync = m_syncingMic;
+            m_syncingMic = true;
+            m_tvMicGainSlider.Value(gainDb);
+            if (m_tvMicGainText) m_tvMicGainText.Text(hstring(L"+" + std::to_wstring(gainDb) + L" dB"));
+            m_syncingMic = prevSync;
+        }
     }
     if (m_checkUpdateBtn)
     {
@@ -3366,6 +3809,35 @@ void SettingsWindow::SyncSystemSwitches()
     }
     m_startupSwitch.IsOn(Startup::IsEnabled().value_or(false));
     if (m_autoUpdateSwitch) m_autoUpdateSwitch.IsOn(Config::AutoCheckUpdates());
+    m_syncingMic = true;
+    bool micOn = Config::MicStreamEnabled();
+    if (m_tvMicSwitch) m_tvMicSwitch.IsOn(micOn);
+    if (m_tvMicDetailsPanel) m_tvMicDetailsPanel.Visibility(micOn ? Visibility::Visible : Visibility::Collapsed);
+    int gainPct = Config::MicStreamGainPercent();
+    int gainDb = std::clamp(static_cast<int>(std::lround(20.0 * std::log10(std::clamp(static_cast<double>(gainPct), 100.0, 25119.0) / 100.0))), 0, 48);
+    if (m_tvMicGainSlider) m_tvMicGainSlider.Value(gainDb);
+    if (m_tvMicGainText) m_tvMicGainText.Text(hstring(L"+" + std::to_wstring(gainDb) + L" dB"));
+    if (m_tvMicPinQuickCheck) m_tvMicPinQuickCheck.IsChecked(Config::MicStreamPinQuick());
+    if (m_tvMicHkModCombo && m_tvMicHkKeyCombo)
+    {
+        uint32_t mod = Config::MicStreamHotkeyMod();
+        uint32_t vk = Config::MicStreamHotkeyVk();
+        int modIdx = 0;
+        for (int i = 0; i < static_cast<int>(std::size(kModChoices)); ++i)
+        {
+            if (kModChoices[i] == mod) { modIdx = i; break; }
+        }
+        int keyIdx = 0;
+        auto const& keys = KeyChoices();
+        for (size_t i = 0; i < keys.size(); ++i)
+        {
+            if (keys[i].vk == vk) { keyIdx = static_cast<int>(i); break; }
+        }
+        m_tvMicHkModCombo.SelectedIndex(modIdx);
+        m_tvMicHkKeyCombo.SelectedIndex(keyIdx);
+    }
+    RefreshMicOutputDevices();
+    m_syncingMic = false;
     m_syncingSystem = false;
     RefreshDisplaysList();
 }

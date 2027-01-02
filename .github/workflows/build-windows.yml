@@ -2,13 +2,7 @@ name: Build Windows (WinUI 3 x64)
 
 on:
   push:
-    branches: [main]
     tags: ['windows-v*']
-    paths:
-      - 'windows/**'
-      - 'Assets/**'
-      - '.github/workflows/build-windows.yml'
-      - 'LICENSE'
   workflow_dispatch:
 
 permissions:
@@ -45,6 +39,21 @@ jobs:
       - name: Build GProControl (WinUI 3, Release x64)
         shell: pwsh
         run: ./windows/build.ps1 -Configuration Release -Platform x64
+
+      - name: Bundle official Android ADB into Windows Assets
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'platform-tools-windows.zip'
+          $dir = Join-Path $env:RUNNER_TEMP 'platform-tools-win'
+          Invoke-WebRequest -Uri 'https://dl.google.com/android/repository/platform-tools-latest-windows.zip' -OutFile $zip -UseBasicParsing
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
+          $pt = Join-Path $dir 'platform-tools'
+          New-Item -ItemType Directory -Path 'windows/build/Release/Assets' -Force | Out-Null
+          foreach ($f in @('adb.exe', 'AdbWinApi.dll', 'AdbWinUsbApi.dll')) {
+            $src = Join-Path $pt $f
+            if (-not (Test-Path -LiteralPath $src)) { throw "Missing $f in platform-tools" }
+            Copy-Item -LiteralPath $src -Destination (Join-Path 'windows/build/Release/Assets' $f) -Force
+          }
 
       - name: Package portable ZIP and Inno Setup installer
         shell: pwsh

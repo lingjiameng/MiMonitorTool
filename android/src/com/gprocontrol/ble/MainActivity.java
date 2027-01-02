@@ -43,9 +43,11 @@ public final class MainActivity extends Activity {
     private static final String LAN_ENABLED_KEY = "lan_enabled";
     private static final String BLE_ENABLED_KEY = "ble_enabled";
     private static final String WEBUI_ENABLED_KEY = "webui_enabled";
+    private static final String MIC_ENABLED_KEY = "mic_enabled";
     private static final String TOKEN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private static final int RANDOM_TOKEN_LEN = 10;
     private static final int REQUEST_PERMISSIONS = 1001;
+    private static final int REQUEST_MIC_PERMISSION = 1002;
     private static final String[] RUNTIME_PERMISSIONS = {
             Manifest.permission.BLUETOOTH_ADVERTISE,
             Manifest.permission.BLUETOOTH_CONNECT,
@@ -67,6 +69,7 @@ public final class MainActivity extends Activity {
     private Button bleToggleButton;
     private Button webToggleButton;
     private Button refreshQrButton;
+    private Button micToggleButton;
     private boolean promptedPermissions;
     private boolean initialFocusSet;
     private float density = 1f;
@@ -283,7 +286,7 @@ public final class MainActivity extends Activity {
         toggleRow.addView(bleToggleButton);
         rightCol.addView(toggleRow);
 
-        // 2-column row: Mobile WebUI toggle | Refresh QR code
+        // 2-column row 2: Mobile WebUI toggle | Far-field Mic stream toggle
         LinearLayout webRow = makeButtonRow(dp(10));
         webToggleButton = makeGridButton("手机网页控制", true, v -> {
             boolean next = !isWebUiEnabled(this);
@@ -292,38 +295,49 @@ public final class MainActivity extends Activity {
             BleControlService.requestCheck(this);
             refreshUi();
         });
-        refreshQrButton = makeGridButton("刷新扫码二维码", false, v -> {
+        micToggleButton = makeGridButton("麦克风推流", false, v -> {
+            boolean next = !isMicEnabled(this);
+            setMicEnabled(this, next);
+            if (next && !BleControlService.hasRecordAudioPermission(this)) {
+                requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQUEST_MIC_PERMISSION);
+            }
+            BleControlService.requestCheck(this);
+            refreshUi();
+        });
+        webRow.addView(webToggleButton);
+        webRow.addView(micToggleButton);
+        rightCol.addView(webRow);
+
+        // 2-column row 3: Refresh QR code | Reset token
+        LinearLayout tokenRow = makeButtonRow(dp(10));
+        refreshQrButton = makeGridButton("刷新扫码二维码", true, v -> {
             BleControlService.pairingCodes.forceRefresh(android.os.SystemClock.elapsedRealtime());
             lastQrUrl = "";
             Toast.makeText(this, "已刷新一次性扫码配对码", Toast.LENGTH_SHORT).show();
             refreshUi();
         });
-        webRow.addView(webToggleButton);
-        webRow.addView(refreshQrButton);
-        rightCol.addView(webRow);
-
-        // 2-column row: Reset token | Restart/Check service
-        LinearLayout quickRow = makeButtonRow(dp(10));
-        Button resetTokenBtn = makeGridButton("重新生成随机 Token", true, v -> {
+        Button resetTokenBtn = makeGridButton("重新生成随机 Token", false, v -> {
             String next = resetToken(this);
             lastQrUrl = "";
             Toast.makeText(this, "已生成新 Token，已配对手机需重扫/重登：" + next, Toast.LENGTH_LONG).show();
             refreshUi();
         });
-        Button checkBtn = makeGridButton("重新检测并启动服务", false, v -> {
+        tokenRow.addView(refreshQrButton);
+        tokenRow.addView(resetTokenBtn);
+        rightCol.addView(tokenRow);
+
+        // 2-column row 4: System settings
+        LinearLayout sysRow = makeButtonRow(dp(10));
+        sysRow.addView(makeGridButton("打开无障碍设置", true, v -> openAccessibilitySettings()));
+        sysRow.addView(makeGridButton("打开电池优化设置", false, v -> openBatterySettings()));
+        rightCol.addView(sysRow);
+
+        // Full-width row 5: Restart/Check service
+        rightCol.addView(makeRemoteButton("重新检测并启动服务", 0, false, v -> {
             BleControlService.requestCheck(this);
             Toast.makeText(this, "已触发服务自检", Toast.LENGTH_SHORT).show();
             refreshUi();
-        });
-        quickRow.addView(resetTokenBtn);
-        quickRow.addView(checkBtn);
-        rightCol.addView(quickRow);
-
-        // Full-width system settings buttons
-        rightCol.addView(makeRemoteButton("打开无障碍设置（后台切源与待机保活）", dp(10), false,
-                v -> openAccessibilitySettings()));
-        rightCol.addView(makeRemoteButton("打开电池优化设置（可选，防止杀后台）", 0, false,
-                v -> openBatterySettings()));
+        }));
 
         body.addView(rightCol);
         root.addView(body);
@@ -490,6 +504,14 @@ public final class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_MIC_PERMISSION) {
+            if (!BleControlService.hasRecordAudioPermission(this)) {
+                Toast.makeText(this, "未授予录音权限，麦克风推流不可用", Toast.LENGTH_LONG).show();
+            }
+            BleControlService.requestCheck(this);
+            refreshUi();
+            return;
+        }
         if (requestCode != REQUEST_PERMISSIONS) return;
         if (BleControlService.hasBluetoothPermissions(this)) {
             BleControlService.requestCheck(this);
@@ -566,8 +588,10 @@ public final class MainActivity extends Activity {
 
     private void refreshUi() {
         boolean btReady = BleControlService.hasBluetoothPermissions(this);
+        boolean micReady = BleControlService.hasRecordAudioPermission(this);
         boolean lanOn = isLanEnabled(this);
         boolean webOn = isWebUiEnabled(this);
+        boolean micOn = isMicEnabled(this);
         boolean bleOn = isBleEnabled(this);
         boolean accEnabled = isAccessibilityEnabled();
         boolean batteryExempt = isBatteryOptimizationIgnored();
@@ -576,6 +600,9 @@ public final class MainActivity extends Activity {
         lanToggleButton.setText(lanOn ? "局域网控制\n● 已开启" : "局域网控制\n○ 已关闭");
         bleToggleButton.setText(bleOn ? "蓝牙控制\n● 已开启" : "蓝牙控制\n○ 已关闭");
         webToggleButton.setText(webOn ? "手机网页控制\n● 已开启" : "手机网页控制\n○ 已关闭");
+        micToggleButton.setText(micOn
+                ? (micReady ? "麦克风推流\n● 已开启" : "麦克风推流\n● 缺少录音权限")
+                : "麦克风推流\n○ 已关闭");
         refreshQrButton.setEnabled(webOn);
         refreshQrButton.setAlpha(webOn ? 1.0f : 0.45f);
 
@@ -608,7 +635,7 @@ public final class MainActivity extends Activity {
         }
 
         // Header badge
-        boolean anyRunning = lanOn || webOn || (bleOn && btReady);
+        boolean anyRunning = lanOn || webOn || micOn || (bleOn && btReady);
         GradientDrawable badgeBg = new GradientDrawable();
         badgeBg.setCornerRadius(dp(99));
         badgeBg.setColor(Color.parseColor(anyRunning ? "#123524" : "#372125"));
@@ -620,6 +647,7 @@ public final class MainActivity extends Activity {
             List<String> parts = new ArrayList<>();
             if (lanOn) parts.add("局域网");
             if (webOn) parts.add("网页");
+            if (micOn) parts.add("麦克风");
             if (bleOn && btReady) parts.add("蓝牙");
             headerBadge.setText("● " + String.join(" + ", parts) + "运行中");
         }
@@ -627,8 +655,11 @@ public final class MainActivity extends Activity {
         StringBuilder sb = new StringBuilder();
         sb.append("桌面局域网：").append(BleControlService.lanStatus).append('\n');
         sb.append("手机网页端：").append(BleControlService.webUiStatus).append('\n');
-        sb.append("蓝牙服务：").append(BleControlService.status).append('\n');
-        sb.append("蓝牙权限：").append(btReady ? "已授权" : "未授权（仅影响蓝牙）").append('\n');
+        sb.append("麦克风推流：").append(BleControlService.micStatus);
+        if (micOn && !micReady) sb.append("（缺少录音权限）");
+        sb.append('\n');
+        sb.append("蓝牙服务：").append(BleControlService.status)
+                .append(btReady ? "（已授权）" : "（未授权，仅影响蓝牙）").append('\n');
         sb.append("无障碍保活：").append(accEnabled ? "已开启" : "未开启（建议开启）").append('\n');
         sb.append("电池优化：").append(batteryExempt ? "已忽略省电限制" : "默认（可选）");
         statusView.setText(sb.toString());
@@ -721,6 +752,14 @@ public final class MainActivity extends Activity {
 
     static void setWebUiEnabled(Context context, boolean enabled) {
         preferences(context).edit().putBoolean(WEBUI_ENABLED_KEY, enabled).commit();
+    }
+
+    static boolean isMicEnabled(Context context) {
+        return preferences(context).getBoolean(MIC_ENABLED_KEY, false);
+    }
+
+    static void setMicEnabled(Context context, boolean enabled) {
+        preferences(context).edit().putBoolean(MIC_ENABLED_KEY, enabled).commit();
     }
 
     private static SharedPreferences preferences(Context context) {

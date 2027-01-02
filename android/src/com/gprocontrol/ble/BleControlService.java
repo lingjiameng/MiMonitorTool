@@ -27,6 +27,11 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.media.AudioDeviceInfo;
+import android.media.AudioFormat;
+import android.media.AudioManager;
+import android.media.AudioRecord;
+import android.media.MediaRecorder;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
@@ -38,6 +43,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayDeque;
@@ -64,9 +70,11 @@ public final class BleControlService extends Service {
     static volatile String status = "未运行";
     static volatile String lanStatus = "未运行";
     static volatile String webUiStatus = "未运行";
+    static volatile String micStatus = "已关闭";
     static final PairingCodeManager pairingCodes = new PairingCodeManager();
     private volatile boolean destroyed;
     private boolean foreground;
+    private boolean micFgsActive;
     private HandlerThread thread;
     private Handler worker;
     private BluetoothManager bluetooth;
@@ -120,14 +128,20 @@ public final class BleControlService extends Service {
                 && context.checkSelfPermission(Manifest.permission.BLUETOOTH_ADVERTISE) == PackageManager.PERMISSION_GRANTED;
     }
 
+    static boolean hasRecordAudioPermission(Context context) {
+        return context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+    }
+
     static void requestCheck(Context context) {
         boolean lanOn = MainActivity.isLanEnabled(context);
         boolean webOn = MainActivity.isWebUiEnabled(context);
+        boolean micOn = MainActivity.isMicEnabled(context);
         boolean bleOn = MainActivity.isBleEnabled(context);
-        if (!lanOn && !webOn && (!bleOn || !hasBluetoothPermissions(context))) {
+        if (!lanOn && !webOn && !micOn && (!bleOn || !hasBluetoothPermissions(context))) {
             status = bleOn ? "缺少蓝牙权限" : "已关闭";
             lanStatus = "已关闭";
             webUiStatus = "已关闭";
+            micStatus = "已关闭";
             pairingCodes.invalidate();
             try {
                 context.stopService(new Intent(context, BleControlService.class));
@@ -163,17 +177,21 @@ public final class BleControlService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         boolean lanOn = MainActivity.isLanEnabled(this);
         boolean webOn = MainActivity.isWebUiEnabled(this);
+        boolean micOn = MainActivity.isMicEnabled(this);
         boolean bleOn = MainActivity.isBleEnabled(this);
         boolean btPerm = hasBluetoothPermissions(this);
-        if (!lanOn && !webOn && (!bleOn || !btPerm)) {
+        boolean micPerm = hasRecordAudioPermission(this);
+        if (!lanOn && !webOn && !micOn && (!bleOn || !btPerm)) {
             status = bleOn ? "缺少蓝牙权限" : "已关闭";
             lanStatus = "已关闭";
             webUiStatus = "已关闭";
+            micStatus = "已关闭";
             pairingCodes.invalidate();
             stopSelf();
             return START_NOT_STICKY;
         }
-        if (!foreground) {
+        boolean wantMicFgs = micOn && micPerm;
+        if (!foreground || wantMicFgs != micFgsActive) {
             NotificationManager notifications = getSystemService(NotificationManager.class);
             notifications.createNotificationChannel(new NotificationChannel(
                     CHANNEL, "GProControl", NotificationManager.IMPORTANCE_LOW));
@@ -183,30 +201,43 @@ public final class BleControlService extends Service {
                     .setContentText(deviceModelName() + " 局域网 / 蓝牙控制服务")
                     .setOngoing(true)
                     .build();
-            int fgsType = btPerm
+            int baseFgsType = btPerm
                     ? ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
                     : ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
+            int requestedFgsType = wantMicFgs
+                    ? (baseFgsType | ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                    : baseFgsType;
             try {
-                startForeground(1, notification, fgsType);
+                startForeground(1, notification, requestedFgsType);
+                micFgsActive = wantMicFgs;
             } catch (SecurityException | IllegalStateException error) {
-                if (fgsType != ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) {
+                micFgsActive = false;
+                if (!foreground) {
                     try {
-                        startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
-                    } catch (SecurityException | IllegalStateException fallbackError) {
-                        status = "前台服务无法启动";
-                        lanStatus = "前台服务无法启动";
-                        stopSelf();
-                        return START_NOT_STICKY;
+                        startForeground(1, notification, baseFgsType);
+                    } catch (SecurityException | IllegalStateException baseError) {
+                        if (baseFgsType != ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) {
+                            try {
+                                startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                            } catch (SecurityException | IllegalStateException fallbackError) {
+                                status = "前台服务无法启动";
+                                lanStatus = "前台服务无法启动";
+                                stopSelf();
+                                return START_NOT_STICKY;
+                            }
+                        } else {
+                            status = "前台服务无法启动";
+                            lanStatus = "前台服务无法启动";
+                            stopSelf();
+                            return START_NOT_STICKY;
+                        }
                     }
-                } else {
-                    status = "前台服务无法启动";
-                    lanStatus = "前台服务无法启动";
-                    stopSelf();
-                    return START_NOT_STICKY;
                 }
             }
-            foreground = true;
-            BootReceiver.scheduleCheck(this);
+            if (!foreground) {
+                foreground = true;
+                BootReceiver.scheduleCheck(this);
+            }
         }
         worker.post(() -> checkHealth(true));
         return START_STICKY;
@@ -232,6 +263,8 @@ public final class BleControlService extends Service {
             if (foreground) {
                 status = "未运行";
                 lanStatus = "未运行";
+                webUiStatus = "未运行";
+                micStatus = "未运行";
             }
             thread.quitSafely();
         });
@@ -294,6 +327,113 @@ public final class BleControlService extends Service {
         }
     }
 
+    private MicStreamHandler.AudioCapture openAndroidMicCapture() throws IOException {
+        if (!hasRecordAudioPermission(this)) {
+            throw new IOException("missing RECORD_AUDIO permission");
+        }
+        final int rate = MicStreamHandler.DEFAULT_RATE;
+        final int channelConfig = AudioFormat.CHANNEL_IN_MONO;
+        final int encoding = AudioFormat.ENCODING_PCM_16BIT;
+        int minBuf = AudioRecord.getMinBufferSize(rate, channelConfig, encoding);
+        if (minBuf <= 0) {
+            throw new IOException("AudioRecord.getMinBufferSize failed: " + minBuf);
+        }
+        int bufSize = Math.max(minBuf, rate / 5 * 2);
+        AudioDeviceInfo builtInMic = findBuiltInMicDevice();
+        // 严禁回退到 VOICE_RECOGNITION：在 Redmi G Pro 32U 上会被系统路由到蓝牙遥控器 RC In 导致无声。
+        int[] sources = {
+                MediaRecorder.AudioSource.MIC,
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                MediaRecorder.AudioSource.UNPROCESSED
+        };
+        AudioRecord rec = null;
+        for (int src : sources) {
+            AudioRecord candidate = null;
+            try {
+                candidate = new AudioRecord(src, rate, channelConfig, encoding, bufSize);
+                if (candidate.getState() == AudioRecord.STATE_INITIALIZED) {
+                    if (builtInMic != null) {
+                        candidate.setPreferredDevice(builtInMic);
+                    }
+                    candidate.startRecording();
+                    if (candidate.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) {
+                        AudioDeviceInfo routed = candidate.getRoutedDevice();
+                        Log.i(TAG, "Mic capture started: source=" + src
+                                + " preferred=" + (builtInMic != null ? builtInMic.getProductName() : "none")
+                                + " routed=" + (routed != null ? (routed.getProductName() + " type=" + routed.getType()) : "unknown"));
+                        rec = candidate;
+                        break;
+                    }
+                }
+            } catch (IllegalArgumentException | IllegalStateException | SecurityException e) {
+                Log.w(TAG, "AudioRecord source " + src + " failed: " + e.getMessage());
+            }
+            if (candidate != null) {
+                try { candidate.stop(); } catch (RuntimeException ignored) {}
+                try { candidate.release(); } catch (RuntimeException ignored) {}
+            }
+        }
+        if (rec == null) {
+            throw new IOException("Unable to start AudioRecord");
+        }
+        final AudioRecord active = rec;
+        return new MicStreamHandler.AudioCapture() {
+            @Override
+            public int sampleRate() {
+                return rate;
+            }
+
+            @Override
+            public int channels() {
+                return MicStreamHandler.DEFAULT_CHANNELS;
+            }
+
+            @Override
+            public int bitsPerSample() {
+                return MicStreamHandler.DEFAULT_BITS;
+            }
+
+            @Override
+            public int read(byte[] buffer, int offset, int length) {
+                return active.read(buffer, offset, length);
+            }
+
+            @Override
+            public void stopCapture() {
+                try {
+                    active.stop();
+                } catch (RuntimeException ignored) {}
+            }
+
+            @Override
+            public void close() {
+                try {
+                    active.stop();
+                } catch (RuntimeException ignored) {}
+                try {
+                    active.release();
+                } catch (RuntimeException ignored) {}
+            }
+        };
+    }
+
+    private AudioDeviceInfo findBuiltInMicDevice() {
+        AudioManager am = getSystemService(AudioManager.class);
+        if (am == null) return null;
+        AudioDeviceInfo fallback = null;
+        for (AudioDeviceInfo dev : am.getDevices(AudioManager.GET_DEVICES_INPUTS)) {
+            if (dev.getType() == AudioDeviceInfo.TYPE_BUILTIN_MIC) {
+                if ("bottom".equalsIgnoreCase(dev.getAddress())) {
+                    return dev;
+                }
+                if (fallback == null) {
+                    fallback = dev;
+                }
+            }
+        }
+        return fallback;
+    }
+
     private void checkHealth(boolean probeAdvertising) {
         if (destroyed) return;
         prepareMonitor();
@@ -303,16 +443,20 @@ public final class BleControlService extends Service {
             token = updated;
             pairingCodes.invalidate();
             if (!sessions.isEmpty()) closeGatt();
-            if (lanServer != null) lanServer.disconnectAll();
+            if (lanServer != null) {
+                lanServer.disconnectAll();
+                lanServer.disconnectMic();
+            }
         }
 
-        // 1. Manage multiplexed LAN TCP / Mobile WebUI HTTP server on port 27892
+        // 1. Manage multiplexed LAN TCP / Mobile WebUI HTTP / Mic stream server on port 27892
         boolean lanEnabled = MainActivity.isLanEnabled(this);
         boolean webEnabled = MainActivity.isWebUiEnabled(this);
+        boolean micEnabled = MainActivity.isMicEnabled(this);
         if (!webEnabled) {
             pairingCodes.invalidate();
         }
-        if (lanEnabled || webEnabled) {
+        if (lanEnabled || webEnabled || micEnabled) {
             LanControlServer srv = lanServer;
             if (srv == null || !srv.isHealthy()) {
                 if (srv != null) {
@@ -365,11 +509,28 @@ public final class BleControlService extends Service {
                                 return presetStore != null && presetStore.saveJson(json);
                             }
                         }));
-                newSrv.updateModes(lanEnabled, webEnabled);
+                newSrv.setMicHandler(new MicStreamHandler(
+                        () -> MainActivity.token(BleControlService.this),
+                        () -> MainActivity.isMicEnabled(BleControlService.this),
+                        new MicStreamHandler.AuthRateLimiter() {
+                            @Override
+                            public boolean isBlocked(String remoteIp) {
+                                return newSrv.isAuthBlocked(remoteIp);
+                            }
+
+                            @Override
+                            public void recordResult(String remoteIp, boolean success) {
+                                newSrv.recordAuthResult(remoteIp, success);
+                            }
+                        },
+                        this::openAndroidMicCapture,
+                        st -> micStatus = st,
+                        LanControlServer.TCP_PORT));
+                newSrv.updateModes(lanEnabled, webEnabled, micEnabled);
                 newSrv.start();
                 lanServer = newSrv;
             } else {
-                srv.updateModes(lanEnabled, webEnabled);
+                srv.updateModes(lanEnabled, webEnabled, micEnabled);
             }
         } else {
             if (lanServer != null) {
@@ -378,6 +539,7 @@ public final class BleControlService extends Service {
             }
             lanStatus = "已关闭";
             webUiStatus = "已关闭";
+            micStatus = "已关闭";
         }
 
         // 2. Manage BLE GATT + Advertising independently

@@ -11,6 +11,7 @@
 #include "BleClient.h"
 #include "HdrMonitor.h"
 #include "LanClient.h"
+#include "MicClient.h"
 #include "PresetEngine.h"
 #include "TrayProtocol.h"
 #include "UpdateCore.h"
@@ -92,6 +93,12 @@ public:
     // Stable release update check
     void CheckForUpdates(bool manual);
     void IgnoreAvailableUpdate();
+
+    // Independent LAN display microphone controls (L3 mute, takeover, 3s calibration)
+    void ToggleMicMute();
+    void ForceTakeoverMic();
+    void RetryMic();
+    void StartMicCalibration();
 
 private:
     void Post(std::function<void()> callback);
@@ -217,4 +224,13 @@ private:
     std::string m_latestVersion;
     std::wstring m_updateUrl;
     std::wstring m_updateMessage;
+
+    void SyncMicClient();
+    std::unique_ptr<Mic::Client> m_micClient;
+    std::wstring m_micStatus{ L"已关闭" };
+    std::wstring m_micCalibMessage;
+    bool m_micStreaming{ false };
+    bool m_micBusy{ false };
+    bool m_micRetryPaused{ false };
+    bool m_micCalibrating{ false };
 };

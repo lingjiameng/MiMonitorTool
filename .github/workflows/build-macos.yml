@@ -2,13 +2,7 @@ name: Build macOS (SwiftUI Universal)
 
 on:
   push:
-    branches: [main, 'feat/**']
     tags: ['macos-v*']
-    paths:
-      - 'macos/**'
-      - 'Assets/**'
-      - '.github/workflows/build-macos.yml'
-      - 'LICENSE'
   workflow_dispatch:
 
 permissions:

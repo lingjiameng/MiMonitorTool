@@ -35,7 +35,8 @@ final class LanControlServer {
     private static final int MAX_LINE_BYTES = 2048;
     private static final int MAX_DESKTOP_CLIENTS = 8;
     private static final int MAX_HTTP_CLIENTS = 16;
-    private static final int MAX_TOTAL_SOCKETS = MAX_DESKTOP_CLIENTS + MAX_HTTP_CLIENTS + 4;
+    private static final int MAX_MIC_CLIENTS = 2;
+    private static final int MAX_TOTAL_SOCKETS = MAX_DESKTOP_CLIENTS + MAX_HTTP_CLIENTS + MAX_MIC_CLIENTS + 4;
     private static final int FIRST_LINE_TIMEOUT_MS = 5_000;
     private static final int CLIENT_SO_TIMEOUT_MS = 60_000;
     private static final int AUTH_MAX_FAILURES = 5;
@@ -62,7 +63,9 @@ final class LanControlServer {
     private volatile boolean running;
     private volatile boolean lanDesktopEnabled;
     private volatile boolean webUiEnabled;
+    private volatile boolean micStreamEnabled;
     private volatile WebHttpHandler httpHandler;
+    private volatile MicStreamHandler micHandler;
     private volatile ServerSocket serverSocket;
     private volatile DatagramSocket udpSocket;
     private volatile Thread acceptThread;
@@ -81,34 +84,57 @@ final class LanControlServer {
         this.httpHandler = handler;
     }
 
-    synchronized void updateModes(boolean lanEnabled, boolean webEnabled) {
+    void setMicHandler(MicStreamHandler handler) {
+        this.micHandler = handler;
+    }
+
+    synchronized void updateModes(boolean lanEnabled, boolean webEnabled, boolean micEnabled) {
         this.lanDesktopEnabled = lanEnabled;
         this.webUiEnabled = webEnabled;
+        this.micStreamEnabled = micEnabled;
         if (!lanEnabled) {
             stopUdp();
             disconnectAll();
         } else if (running && (udpThread == null || !udpThread.isAlive())) {
             startUdp();
         }
+        if (!micEnabled) {
+            disconnectMic();
+        }
         refreshStatus();
+    }
+
+    void disconnectMic() {
+        MicStreamHandler mh = micHandler;
+        if (mh != null) {
+            mh.disconnectActive();
+        }
     }
 
     private void refreshStatus() {
         ServerSocket ss = serverSocket;
         boolean listening = running && ss != null && !ss.isClosed();
+        MicStreamHandler mh = micHandler;
         if (!running) {
             status = "已关闭";
             BleControlService.lanStatus = "已关闭";
             BleControlService.webUiStatus = "已关闭";
+            BleControlService.micStatus = "已关闭";
             return;
         }
         if (listening) {
             status = lanDesktopEnabled ? ("监听中 :" + TCP_PORT) : "已关闭";
             BleControlService.lanStatus = status;
             BleControlService.webUiStatus = webUiEnabled ? ("监听中 :" + TCP_PORT) : "已关闭";
+            if (!micStreamEnabled) {
+                BleControlService.micStatus = "已关闭";
+            } else if (mh == null || !mh.isStreaming()) {
+                BleControlService.micStatus = "监听中 :" + TCP_PORT;
+            }
         } else {
             BleControlService.lanStatus = lanDesktopEnabled ? status : "已关闭";
             BleControlService.webUiStatus = webUiEnabled ? status : "已关闭";
+            BleControlService.micStatus = micStreamEnabled ? status : "已关闭";
         }
     }
 
@@ -152,6 +178,7 @@ final class LanControlServer {
         serverSocket = null;
         stopUdp();
         disconnectAll();
+        disconnectMic();
         refreshStatus();
     }
 
@@ -289,6 +316,18 @@ final class LanControlServer {
                 } finally {
                     activeHttpClients.decrementAndGet();
                 }
+                return;
+            }
+
+            // Route MIC_STREAM connections to independent MicStreamHandler — NEVER enter desktop control.
+            if (MicStreamHandler.isMicStreamLine(firstLine)) {
+                MicStreamHandler mh = micHandler;
+                if (mh == null) {
+                    out.write("GPMIC_DISABLED\n".getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                    return;
+                }
+                mh.handle(socket, firstLine, out);
                 return;
             }
 

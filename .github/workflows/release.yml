@@ -195,6 +195,7 @@ jobs:
             android/src/com/gprocontrol/ble/WebPresetStore.java \
             android/src/com/gprocontrol/ble/QrCode.java \
             android/src/com/gprocontrol/ble/WebHttpHandler.java \
+            android/src/com/gprocontrol/ble/MicStreamHandler.java \
             android/tests/WebControlTests.java
           java -cp "$TMP" com.gprocontrol.ble.WebControlTests
           rm -rf "$TMP"

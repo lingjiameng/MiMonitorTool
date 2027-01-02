@@ -2,13 +2,7 @@ name: Build Android BLE Companion APK
 
 on:
   push:
-    branches: [main]
     tags: ['android-v*']
-    paths:
-      - 'android/**'
-      - 'web/**'
-      - 'Assets/**'
-      - '.github/workflows/build-android.yml'
   workflow_dispatch:
 
 permissions:
@@ -60,6 +54,7 @@ jobs:
             android/src/com/gprocontrol/ble/WebPresetStore.java \
             android/src/com/gprocontrol/ble/QrCode.java \
             android/src/com/gprocontrol/ble/WebHttpHandler.java \
+            android/src/com/gprocontrol/ble/MicStreamHandler.java \
             android/tests/WebControlTests.java
           java -cp "$TMP" com.gprocontrol.ble.WebControlTests
           rm -rf "$TMP"

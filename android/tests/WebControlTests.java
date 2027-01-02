@@ -320,6 +320,203 @@ public final class WebControlTests {
         }
     }
 
+    private static void testMicStreamHandler() throws Exception {
+        check(MicStreamHandler.isMicStreamLine("MIC_STREAM ABC1234567".getBytes(StandardCharsets.ISO_8859_1)), "MIC_STREAM with token");
+        check(MicStreamHandler.isMicStreamLine("MIC_STREAM".getBytes(StandardCharsets.ISO_8859_1)), "bare MIC_STREAM routed to mic handler");
+        check(!MicStreamHandler.isMicStreamLine("AUTH ABC1234567".getBytes(StandardCharsets.ISO_8859_1)), "AUTH not mic");
+        check(!MicStreamHandler.isMicStreamLine("GET / HTTP/1.1".getBytes(StandardCharsets.ISO_8859_1)), "HTTP not mic");
+        check(!MicStreamHandler.isMicStreamLine("MIC_STREAM2 foo".getBytes(StandardCharsets.ISO_8859_1)), "prefix collision rejected");
+
+        check(MicStreamHandler.isPrivateOrLoopback(InetAddress.getByName("127.0.0.1")), "mic loopback ok");
+        check(MicStreamHandler.isPrivateOrLoopback(InetAddress.getByName("192.168.1.20")), "mic 192.168 ok");
+        check(!MicStreamHandler.isPrivateOrLoopback(InetAddress.getByName("8.8.8.8")), "mic public ip blocked");
+
+        AtomicBoolean enabled = new AtomicBoolean(false);
+        AtomicBoolean blocked = new AtomicBoolean(false);
+        java.util.concurrent.atomic.AtomicInteger openCount = new java.util.concurrent.atomic.AtomicInteger(0);
+        java.util.concurrent.atomic.AtomicInteger closeCount = new java.util.concurrent.atomic.AtomicInteger(0);
+        AtomicBoolean continuousMode = new AtomicBoolean(false);
+
+        MicStreamHandler handler = new MicStreamHandler(
+                () -> "TESTTOKEN9",
+                enabled::get,
+                new MicStreamHandler.AuthRateLimiter() {
+                    @Override
+                    public boolean isBlocked(String remoteIp) { return blocked.get(); }
+                    @Override
+                    public void recordResult(String remoteIp, boolean success) {}
+                },
+                () -> {
+                    openCount.incrementAndGet();
+                    return new MicStreamHandler.AudioCapture() {
+                        private int chunksLeft = continuousMode.get() ? 1000 : 2;
+                        private volatile boolean stopped = false;
+
+                        @Override
+                        public int sampleRate() { return 48000; }
+                        @Override
+                        public int channels() { return 1; }
+                        @Override
+                        public int bitsPerSample() { return 16; }
+
+                        @Override
+                        public int read(byte[] buffer, int offset, int length) {
+                            if (stopped || chunksLeft <= 0) return 0;
+                            if (continuousMode.get()) {
+                                try { Thread.sleep(15); } catch (InterruptedException ignored) { return 0; }
+                                if (stopped) return 0;
+                            }
+                            chunksLeft--;
+                            for (int i = 0; i < length; i++) buffer[offset + i] = (byte) (i & 0xFF);
+                            return length;
+                        }
+
+                        @Override
+                        public void stopCapture() { stopped = true; }
+                        @Override
+                        public void close() { closeCount.incrementAndGet(); }
+                    };
+                },
+                st -> {},
+                27892);
+
+        java.util.function.Function<String, byte[]> runOne = firstLineStr -> {
+            try (ServerSocket ss = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+                int port = ss.getLocalPort();
+                Thread server = new Thread(() -> {
+                    try (Socket srv = ss.accept()) {
+                        OutputStream out = srv.getOutputStream();
+                        handler.handle(srv, firstLineStr.getBytes(StandardCharsets.UTF_8), out);
+                    } catch (Exception e) {
+                        throw new RuntimeException(e);
+                    }
+                });
+                server.start();
+                ByteArrayOutputStream resp = new ByteArrayOutputStream();
+                try (Socket cli = new Socket(InetAddress.getLoopbackAddress(), port)) {
+                    cli.setSoTimeout(3000);
+                    byte[] buf = new byte[4096];
+                    int n;
+                    while ((n = cli.getInputStream().read(buf)) >= 0) {
+                        resp.write(buf, 0, n);
+                    }
+                }
+                server.join(3000);
+                return resp.toByteArray();
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        };
+
+        // 1. Disabled -> GPMIC_DISABLED
+        check("GPMIC_DISABLED\n".equals(new String(runOne.apply("MIC_STREAM TESTTOKEN9 c1 PC1"), StandardCharsets.UTF_8)),
+                "disabled returns GPMIC_DISABLED");
+
+        // 2. Enabled + rate-limited -> GPMIC_RATE_LIMITED
+        enabled.set(true);
+        blocked.set(true);
+        check("GPMIC_RATE_LIMITED\n".equals(new String(runOne.apply("MIC_STREAM TESTTOKEN9 c1 PC1"), StandardCharsets.UTF_8)),
+                "rate-limited returns GPMIC_RATE_LIMITED");
+        blocked.set(false);
+
+        // 3. Wrong token -> GPMIC_UNAUTHORIZED
+        check("GPMIC_UNAUTHORIZED\n".equals(new String(runOne.apply("MIC_STREAM WRONGTOKEN c1 PC1"), StandardCharsets.UTF_8)),
+                "wrong token returns GPMIC_UNAUTHORIZED");
+
+        // 4. Valid token -> 10-byte GPMC header + 2 framed PCM chunks (each 4 + 1920 bytes)
+        byte[] streamOut = runOne.apply("MIC_STREAM TESTTOKEN9 c1 PC1");
+        check(streamOut.length >= 10 + 2 * (4 + 1920), "header(10) + 2 framed PCM chunks received, got " + streamOut.length);
+        check(streamOut[0] == 'G' && streamOut[1] == 'P' && streamOut[2] == 'M' && streamOut[3] == 'C', "GPMC magic");
+        int rate = ((streamOut[4] & 0xFF) << 24) | ((streamOut[5] & 0xFF) << 16)
+                | ((streamOut[6] & 0xFF) << 8) | (streamOut[7] & 0xFF);
+        check(rate == 48000 && streamOut[8] == 1 && streamOut[9] == 16, "48kHz mono 16-bit header");
+        check(streamOut[10] == MicStreamHandler.FRAME_PCM, "frame 1 type PCM");
+        int len1 = ((streamOut[11] & 0xFF) << 16) | ((streamOut[12] & 0xFF) << 8) | (streamOut[13] & 0xFF);
+        check(len1 == 1920, "frame 1 length 1920");
+        check(closeCount.get() >= 1, "capture released on stream end");
+
+        // 5. Single-client lease: PC1 active -> PC2 gets GPMIC_BUSY PC1 -> PC2 FORCE preempts PC1
+        continuousMode.set(true);
+        openCount.set(0);
+        closeCount.set(0);
+        try (ServerSocket ss = new ServerSocket(0, 4, InetAddress.getLoopbackAddress())) {
+            int port = ss.getLocalPort();
+            Thread acceptLoop = new Thread(() -> {
+                for (int i = 0; i < 3; i++) {
+                    try {
+                        Socket srv = ss.accept();
+                        Thread t = new Thread(() -> {
+                            try (Socket s = srv) {
+                                BufferedInputStream in = new BufferedInputStream(s.getInputStream());
+                                ByteArrayOutputStream line = new ByteArrayOutputStream();
+                                int b;
+                                while ((b = in.read()) >= 0 && b != '\n') {
+                                    if (b != '\r') line.write(b);
+                                }
+                                handler.handle(s, line.toByteArray(), s.getOutputStream());
+                            } catch (Exception ignored) {}
+                        });
+                        t.setDaemon(true);
+                        t.start();
+                    } catch (Exception ignored) { break; }
+                }
+            });
+            acceptLoop.setDaemon(true);
+            acceptLoop.start();
+
+            try (Socket pc1 = new Socket(InetAddress.getLoopbackAddress(), port)) {
+                pc1.setSoTimeout(3000);
+                pc1.getOutputStream().write("MIC_STREAM TESTTOKEN9 id-pc1 DESKTOP-A\n".getBytes(StandardCharsets.UTF_8));
+                pc1.getOutputStream().flush();
+                byte[] hdr1 = new byte[10];
+                check(pc1.getInputStream().readNBytes(hdr1, 0, 10) == 10 && hdr1[0] == 'G', "PC1 connected");
+
+                // Send PAUSE from PC1 and verify capture closes (releases AudioRecord)
+                int closesBeforePause = closeCount.get();
+                pc1.getOutputStream().write(new byte[]{MicStreamHandler.CMD_PAUSE, 0, 0, 0});
+                pc1.getOutputStream().flush();
+                long deadline = System.currentTimeMillis() + 2000;
+                while (closeCount.get() <= closesBeforePause && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(20);
+                }
+                check(closeCount.get() > closesBeforePause, "PAUSE immediately released AudioCapture");
+
+                // PC2 connects without FORCE -> GPMIC_BUSY DESKTOP-A
+                try (Socket pc2 = new Socket(InetAddress.getLoopbackAddress(), port)) {
+                    pc2.setSoTimeout(3000);
+                    pc2.getOutputStream().write("MIC_STREAM TESTTOKEN9 id-pc2 DESKTOP-B\n".getBytes(StandardCharsets.UTF_8));
+                    pc2.getOutputStream().flush();
+                    String busyReply = new String(pc2.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+                    check("GPMIC_BUSY DESKTOP-A\n".equals(busyReply), "PC2 gets GPMIC_BUSY DESKTOP-A, got: " + busyReply);
+                }
+
+                // PC2 connects with FORCE -> succeeds and preempts PC1
+                try (Socket pc2Force = new Socket(InetAddress.getLoopbackAddress(), port)) {
+                    pc2Force.setSoTimeout(3000);
+                    pc2Force.getOutputStream().write("MIC_STREAM TESTTOKEN9 id-pc2 DESKTOP-B FORCE\n".getBytes(StandardCharsets.UTF_8));
+                    pc2Force.getOutputStream().flush();
+                    byte[] hdr2 = new byte[10];
+                    check(pc2Force.getInputStream().readNBytes(hdr2, 0, 10) == 10 && hdr2[0] == 'G', "PC2 FORCE succeeded");
+                }
+
+                // PC1 should receive FRAME_PREEMPTED (0x02) before EOF
+                boolean sawPreempted = false;
+                byte[] fHdr = new byte[4];
+                for (int tries = 0; tries < 20; tries++) {
+                    if (pc1.getInputStream().readNBytes(fHdr, 0, 4) < 4) break;
+                    if (fHdr[0] == MicStreamHandler.FRAME_PREEMPTED) {
+                        sawPreempted = true;
+                        break;
+                    }
+                    int fLen = ((fHdr[1] & 0xFF) << 16) | ((fHdr[2] & 0xFF) << 8) | (fHdr[3] & 0xFF);
+                    if (fLen > 0) pc1.getInputStream().readNBytes(fLen);
+                }
+                check(sawPreempted, "PC1 received FRAME_PREEMPTED on FORCE takeover");
+            }
+            handler.disconnectActive();
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         if (args.length == 2 && "--dump-qr".equals(args[0])) {
             boolean[][] m = QrCode.encode(args[1]);
@@ -335,6 +532,7 @@ public final class WebControlTests {
         testHttpHelpers();
         testHttpHandlerEndToEnd();
         testQrCode();
+        testMicStreamHandler();
         System.out.println("ALL JAVA WEB CONTROL TESTS PASSED (" + passed + " assertions)");
     }
 }

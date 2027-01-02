@@ -240,6 +240,6 @@ struct MonitorState: Equatable {
     var fullStateLoaded: Bool = false
 
     var effectiveHdr: Bool {
-        hostHdr || monitorHdr || MonitorMappings.isHdrPictureMode(pictureScenario >= 0 ? pictureScenario : pictureMode)
+        hostHdr || monitorHdr || MonitorMappings.isHdrPictureMode(pictureScenario > 0 ? pictureScenario : pictureMode)
     }
 }

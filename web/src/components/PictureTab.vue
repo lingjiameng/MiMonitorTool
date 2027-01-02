@@ -22,6 +22,18 @@ import {
 
 const showFineTune = ref(false)
 const currentModeKind = computed(() => primaryPictureMode(monitor.pictureMode))
+
+function onRgbInput(channel: 'r' | 'g' | 'b', event: Event) {
+  const input = event.target as HTMLInputElement
+  const raw = Number.parseInt(input.value.trim(), 10)
+  const fallback = channel === 'r' ? monitor.redGain : channel === 'g' ? monitor.greenGain : monitor.blueGain
+  const clamped = Number.isNaN(raw) ? fallback : Math.min(1524, Math.max(524, raw))
+  input.value = String(clamped)
+  const r = channel === 'r' ? clamped : monitor.redGain
+  const g = channel === 'g' ? clamped : monitor.greenGain
+  const b = channel === 'b' ? clamped : monitor.blueGain
+  setColorGains(r, g, b)
+}
 </script>
 
 <template>
@@ -101,16 +113,55 @@ const currentModeKind = computed(() => primaryPictureMode(monitor.pictureMode))
 
         <div v-if="monitor.colorTemp === 3" class="rounded-xl bg-[#232326] border border-white/[0.08] p-3.5 space-y-3">
           <div class="space-y-1.5">
-            <div class="flex justify-between text-[13px]"><span class="text-[#FF99A4]">红增益 (R)</span><span class="tabular-nums text-[#F2F2F2] font-medium">{{ monitor.redGain }}</span></div>
-            <input type="range" min="524" max="1524" :value="monitor.redGain" class="gpro-slider" @input="setColorGains(Number(($event.target as HTMLInputElement).value), monitor.greenGain, monitor.blueGain)" />
+            <div class="flex items-center justify-between text-[13px]">
+              <span class="text-[#FF99A4]">红增益 (R)</span>
+              <input
+                type="number"
+                inputmode="numeric"
+                min="524"
+                max="1524"
+                :value="monitor.redGain"
+                :disabled="!online"
+                class="w-[68px] px-2 py-0.5 text-right text-[13px] tabular-nums font-medium text-[#F2F2F2] bg-[#2D2D31] border border-white/[0.12] rounded-lg focus:outline-none focus:border-[#4CC2FF] disabled:opacity-50"
+                @change="onRgbInput('r', $event)"
+                @keydown.enter="($event.target as HTMLInputElement).blur()"
+              />
+            </div>
+            <input type="range" min="524" max="1524" :value="monitor.redGain" :disabled="!online" class="gpro-slider" @input="setColorGains(Number(($event.target as HTMLInputElement).value), monitor.greenGain, monitor.blueGain)" />
           </div>
           <div class="space-y-1.5">
-            <div class="flex justify-between text-[13px]"><span class="text-[#6CCB5F]">绿增益 (G)</span><span class="tabular-nums text-[#F2F2F2] font-medium">{{ monitor.greenGain }}</span></div>
-            <input type="range" min="524" max="1524" :value="monitor.greenGain" class="gpro-slider" @input="setColorGains(monitor.redGain, Number(($event.target as HTMLInputElement).value), monitor.blueGain)" />
+            <div class="flex items-center justify-between text-[13px]">
+              <span class="text-[#6CCB5F]">绿增益 (G)</span>
+              <input
+                type="number"
+                inputmode="numeric"
+                min="524"
+                max="1524"
+                :value="monitor.greenGain"
+                :disabled="!online"
+                class="w-[68px] px-2 py-0.5 text-right text-[13px] tabular-nums font-medium text-[#F2F2F2] bg-[#2D2D31] border border-white/[0.12] rounded-lg focus:outline-none focus:border-[#4CC2FF] disabled:opacity-50"
+                @change="onRgbInput('g', $event)"
+                @keydown.enter="($event.target as HTMLInputElement).blur()"
+              />
+            </div>
+            <input type="range" min="524" max="1524" :value="monitor.greenGain" :disabled="!online" class="gpro-slider" @input="setColorGains(monitor.redGain, Number(($event.target as HTMLInputElement).value), monitor.blueGain)" />
           </div>
           <div class="space-y-1.5">
-            <div class="flex justify-between text-[13px]"><span class="text-[#4CC2FF]">蓝增益 (B)</span><span class="tabular-nums text-[#F2F2F2] font-medium">{{ monitor.blueGain }}</span></div>
-            <input type="range" min="524" max="1524" :value="monitor.blueGain" class="gpro-slider" @input="setColorGains(monitor.redGain, monitor.greenGain, Number(($event.target as HTMLInputElement).value))" />
+            <div class="flex items-center justify-between text-[13px]">
+              <span class="text-[#4CC2FF]">蓝增益 (B)</span>
+              <input
+                type="number"
+                inputmode="numeric"
+                min="524"
+                max="1524"
+                :value="monitor.blueGain"
+                :disabled="!online"
+                class="w-[68px] px-2 py-0.5 text-right text-[13px] tabular-nums font-medium text-[#F2F2F2] bg-[#2D2D31] border border-white/[0.12] rounded-lg focus:outline-none focus:border-[#4CC2FF] disabled:opacity-50"
+                @change="onRgbInput('b', $event)"
+                @keydown.enter="($event.target as HTMLInputElement).blur()"
+              />
+            </div>
+            <input type="range" min="524" max="1524" :value="monitor.blueGain" :disabled="!online" class="gpro-slider" @input="setColorGains(monitor.redGain, monitor.greenGain, Number(($event.target as HTMLInputElement).value))" />
           </div>
         </div>
       </div>

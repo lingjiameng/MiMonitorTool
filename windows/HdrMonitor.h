@@ -24,7 +24,17 @@ namespace HdrMonitor
         std::wstring const& configuredDeviceId);
     std::wstring ResolveMonitorDisplayName(std::wstring const& configuredDeviceId);
 
-    // Queries Windows DXGI IDXGIOutput6 ColorSpace for HDR (RGB_FULL_G2084_NONE_P2020)
+    enum class DisplayColorState
+    {
+        Sdr,
+        Wcg, // Windows 11 24H2+ SDR Auto Color Management (ACM)
+        Hdr,
+    };
+
+    // Queries current Windows display color state (SDR / WCG / HDR) for targetDeviceName
+    std::optional<DisplayColorState> QueryDisplayColorState(std::wstring const& targetDeviceName = {});
+
+    // Queries whether Windows HDR is active for targetDeviceName
     std::optional<bool> QueryWindowsHdrEnabled(std::wstring const& targetDeviceName = {});
 
     enum class HdrToggleResult
@@ -33,6 +43,11 @@ namespace HdrMonitor
         Changed,
         Failed,
     };
+
+    // Restores or switches Windows display color state strictly for targetDeviceName (returns Failed if empty).
+    // On Windows 11 24H2+, Wcg ensures HDR is off and re-enables SDR WCG via DISPLAYCONFIG_SET_WCG_STATE.
+    // On older Windows versions, Wcg behaves like Sdr and never invokes the legacy HDR toggle to enable WCG.
+    HdrToggleResult SetDisplayColorState(DisplayColorState targetState, std::wstring const& targetDeviceName);
 
     // Toggles Windows HDR (Advanced Color) strictly for targetDeviceName (returns Failed if empty)
     HdrToggleResult SetWindowsHdrEnabled(bool enable, std::wstring const& targetDeviceName);

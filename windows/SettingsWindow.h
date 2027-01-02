@@ -13,6 +13,7 @@
 #include <winrt/Microsoft.UI.Windowing.h>
 #include <winrt/Microsoft.UI.Xaml.Controls.h>
 #include <winrt/Microsoft.UI.Xaml.Controls.Primitives.h>
+#include <winrt/Microsoft.UI.Xaml.Shapes.h>
 
 #include "HdrMonitor.h"
 #include "PresetEngine.h"
@@ -69,6 +70,7 @@ private:
     void ExecuteTv4kToggle(bool enable);
     void PickAndInstallTvApks();
     void InstallTvApks(std::vector<std::wstring> const& paths);
+    void UpdateApkDropZoneVisual();
     void RebuildPresetList();
     void LoadPresetIntoEditor(std::string const& id);
     void SaveEditorToPreset();
@@ -175,6 +177,9 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::Slider m_edRedGain{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Slider m_edGreenGain{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Slider m_edBlueGain{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBox m_edRedGainBox{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBox m_edGreenGainBox{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBox m_edBlueGainBox{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edGamut{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edResponse{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edMemc{ nullptr };
@@ -263,7 +268,9 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::Button m_tv4kConfirmOkBtn{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Button m_tv4kConfirmCancelBtn{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_tv4kStatusText{ nullptr };
-    winrt::Microsoft::UI::Xaml::Controls::Border m_tvApkDropZone{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Grid m_tvApkDropZone{ nullptr };
+    winrt::Microsoft::UI::Xaml::Shapes::Rectangle m_tvApkDropOutline{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::FontIcon m_tvApkDropIcon{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_tvApkHintText{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Button m_tvInstallApkBtn{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_tvApkStatusText{ nullptr };
@@ -275,4 +282,6 @@ private:
     bool m_syncingMic{ false };
     bool m_tvBusy{ false };
     bool m_tvPendingEnable4k{ false };
+    bool m_tvApkDragging{ false };
+    bool m_tvApkHovered{ false };
 };

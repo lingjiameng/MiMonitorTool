@@ -304,9 +304,15 @@ namespace GPro
         int osMajor{ 0 }; // HyperOS major version (e.g. 3, 4), 0=unknown
         bool fullStateLoaded{ false };
 
+        bool IsHdrScene() const
+        {
+            // Custom (0) carries no SDR/HDR information. Keep it for the scene label.
+            return IsHdrPictureMode(pictureScenario > 0 ? pictureScenario : pictureMode);
+        }
+
         bool EffectiveHdr() const
         {
-            return windowsHdr || monitorHdr || IsHdrPictureMode(pictureScenario >= 0 ? pictureScenario : pictureMode);
+            return windowsHdr || monitorHdr || IsHdrScene();
         }
     };
 

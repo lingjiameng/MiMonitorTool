@@ -477,7 +477,8 @@ export function createDefaultMonitorState(): MonitorState {
 }
 
 export function effectiveHdr(state: MonitorState): boolean {
-  const mode = state.pictureScenario >= 0 ? state.pictureScenario : state.pictureMode
+  // Older companions report isHdr=false for custom (0) even in an HDR mode.
+  const mode = state.pictureScenario > 0 ? state.pictureScenario : state.pictureMode
   return state.isHdr || isHdrPictureMode(mode)
 }
 

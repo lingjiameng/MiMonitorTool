@@ -1335,8 +1335,7 @@ final class PresetStore {
         presets.first(where: { $0.id == id })
     }
 
-    func captureNew(name: String, from state: MonitorState, options: PresetOptions = PresetOptions(), model: MonitorModel = .auto) -> PresetGroup {
-        let isHdr = state.effectiveHdr
+    static func capturePictureSlot(from state: MonitorState, isHdr: Bool, model: MonitorModel = .auto) -> [String: Int] {
         var slot: [String: Int] = [
             "picture_mode": PresetSchema.resolveTargetPictureMode(state.pictureMode, isHdr: isHdr),
             "light_sensor": state.lightSensor != 0 ? 1 : 0,
@@ -1361,7 +1360,13 @@ final class PresetStore {
         if isHdr || MonitorMappings.isHdrPictureMode(slot["picture_mode"] ?? 14) {
             slot["hdr_tone_mapping"] = min(max(state.hdrToneMapping, 0), 3)
         }
+        if model != .auto {
+            slot = slot.filter { PresetSchema.isKeySupported(key: $0.key, value: $0.value, model: model) }
+        }
+        return slot
+    }
 
+    static func captureShared(from state: MonitorState, model: MonitorModel = .auto) -> [String: Int] {
         var shared: [String: Int] = [
             "freesync": state.freesync != 0 ? 1 : 0,
             "mode_320": state.mode320 != 0 ? 1 : 0,
@@ -1396,11 +1401,16 @@ final class PresetStore {
             shared["back_light_color"] = min(max(state.backLightColor, 0), 11)
         }
         if model != .auto {
-            slot = slot.filter { PresetSchema.isKeySupported(key: $0.key, value: $0.value, model: model) }
             shared = shared.filter { PresetSchema.isKeySupported(key: $0.key, value: $0.value, model: model) }
         }
         PresetSchema.pruneInactiveSharedSubkeys(&shared)
+        return shared
+    }
 
+    func captureNew(name: String, from state: MonitorState, options: PresetOptions = PresetOptions(), model: MonitorModel = .auto) -> PresetGroup {
+        let isHdr = state.effectiveHdr
+        let slot = Self.capturePictureSlot(from: state, isHdr: isHdr, model: model)
+        let shared = Self.captureShared(from: state, model: model)
         let oppositeDefaults = PresetSchema.defaultPictureSlotValues(model: model, isHdr: !isHdr)
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let group = PresetGroup(
@@ -1416,6 +1426,51 @@ final class PresetStore {
         presets.append(group)
         activePresetId = group.id
         return group
+    }
+
+    @discardableResult
+    func overwriteSlot(id: String, from state: MonitorState, model: MonitorModel = .auto) -> Bool {
+        guard let idx = presets.firstIndex(where: { $0.id == id }) else { return false }
+        let isHdr = state.effectiveHdr
+        let slot = Self.capturePictureSlot(from: state, isHdr: isHdr, model: model)
+        let shared = Self.captureShared(from: state, model: model)
+        if isHdr {
+            presets[idx].hdr = slot
+            presets[idx].hdrPopulated = true
+        } else {
+            presets[idx].sdr = slot
+            presets[idx].sdrPopulated = true
+        }
+        presets[idx].shared = shared
+        return true
+    }
+
+    @discardableResult
+    func clone(id: String) -> PresetGroup? {
+        guard let idx = presets.firstIndex(where: { $0.id == id }) else { return nil }
+        var copy = presets[idx]
+        copy.id = generateUniqueId(prefix: "preset")
+        copy.name = makeUniqueName(copy.name)
+        copy.hotkey = nil
+        presets.insert(copy, at: idx + 1)
+        return copy
+    }
+
+    @discardableResult
+    func move(id: String, offset: Int) -> Bool {
+        guard let idx = presets.firstIndex(where: { $0.id == id }) else { return false }
+        let target = idx + offset
+        guard target >= 0 && target < presets.count else { return false }
+        let item = presets.remove(at: idx)
+        presets.insert(item, at: target)
+        return true
+    }
+
+    @discardableResult
+    func update(_ updated: PresetGroup) -> Bool {
+        guard let idx = presets.firstIndex(where: { $0.id == updated.id }) else { return false }
+        presets[idx] = updated
+        return true
     }
 
     @discardableResult

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "BleClient.h"
+#include "HdrMonitor.h"
 #include "LanClient.h"
 #include "MicClient.h"
 #include "PresetEngine.h"
@@ -124,6 +125,23 @@ private:
         bool isHdr,
         bool showHud,
         std::function<void()> onSuccess = {});
+    struct DisplayLinkSnapshot
+    {
+        std::wstring configuredDisplayId;
+        int prevW{ 0 };
+        int prevH{ 0 };
+        int prevHz{ 0 };
+        std::optional<HdrMonitor::DisplayColorState> prevColorState;
+    };
+    DisplayLinkSnapshot CaptureDisplayLinkSnapshot() const;
+    void StartPostDisplayLinkPhase(
+        DisplayLinkSnapshot snapshot,
+        uint64_t gen,
+        uint64_t connection,
+        bool mode320Changing,
+        std::optional<HdrMonitor::DisplayColorState> targetColorState,
+        std::wstring logPrefix,
+        std::function<void()> onSettled);
     bool UpdateResolvedModel();
 
     Dispatch m_dispatch;

@@ -553,8 +553,14 @@ export async function setParam(key: string, value: number, debounce = false): Pr
   const exec = () => {
     void runCommand(`SET ${key} ${intVal}`, debounce)
   }
-  if (debounce) scheduleDebounced(`param:${key}`, exec)
-  else await runCommand(`SET ${key} ${intVal}`)
+  if (debounce) {
+    scheduleDebounced(`param:${key}`, exec)
+  } else {
+    const ok = await runCommand(`SET ${key} ${intVal}`)
+    if (ok && (key === 'freesync' || key === 'mode_320')) {
+      window.setTimeout(() => void refreshState(true), 2500)
+    }
+  }
 }
 
 export async function setPictureModeKind(kind: 'standard' | 'game' | 'movie'): Promise<void> {
@@ -676,7 +682,35 @@ export async function applyPreset(id: string): Promise<void> {
   }
   busy.value = true
   try {
-    const ok = await runCommand(`PRESET ${JSON.stringify(payload)}`)
+    const linkKeys = new Set(['source', 'mode_320', 'freesync'])
+    const linkPayload: Record<string, number> = {}
+    const remainingPayload: Record<string, number> = {}
+    let willChangeLink = false
+    for (const [k, v] of Object.entries(payload)) {
+      if (linkKeys.has(k)) {
+        linkPayload[k] = v
+        const differs =
+          !monitor.fullStateLoaded ||
+          (k === 'source' && v !== monitor.source) ||
+          (k === 'mode_320' && v !== monitor.mode320) ||
+          (k === 'freesync' && v !== monitor.freesync)
+        if (differs) willChangeLink = true
+      } else {
+        remainingPayload[k] = v
+      }
+    }
+
+    let ok = false
+    if (willChangeLink && Object.keys(remainingPayload).length > 0) {
+      const linkOk = await runCommand(`PRESET ${JSON.stringify(linkPayload)}`)
+      if (linkOk) {
+        await new Promise((resolve) => window.setTimeout(resolve, 2200))
+        ok = await runCommand(`PRESET ${JSON.stringify(remainingPayload)}`)
+      }
+    } else {
+      ok = await runCommand(`PRESET ${JSON.stringify(payload)}`)
+    }
+
     if (ok) {
       await persistPresets(latest.list, id)
       const suffix = latest.syncedFromOther ? '（已自动同步其他设备的最新预设）' : ''

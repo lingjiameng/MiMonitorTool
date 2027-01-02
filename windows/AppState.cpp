@@ -21,6 +21,16 @@ namespace
     constexpr auto kVolumeHoldAfterApply   = std::chrono::milliseconds(1200);
     constexpr auto kBacklightHoldAfterSet  = std::chrono::milliseconds(1500);
 
+    std::wstring ColorStateLabel(HdrMonitor::DisplayColorState state)
+    {
+        switch (state)
+        {
+        case HdrMonitor::DisplayColorState::Hdr: return L"HDR";
+        case HdrMonitor::DisplayColorState::Wcg: return L"SDR (ACM/WCG)";
+        default: return L"SDR";
+        }
+    }
+
     std::string EscapeSimpleJson(std::string const& s)
     {
         std::string out;
@@ -575,6 +585,7 @@ void AppState::SwitchSource(int sourceId)
 {
     if (!GPro::IsValidSource(sourceId)) return;
     if (!m_online) return;
+    ++m_presetApplyGeneration;
     m_monitor.source = sourceId;
     HoldParam("source", std::chrono::milliseconds(3000));
     Notify();
@@ -796,6 +807,14 @@ void AppState::SetParam(std::string const& key, int value)
 {
     if (!m_online) return;
 
+    int const prevFreesync = m_monitor.freesync;
+    int const prevMode320 = m_monitor.mode320;
+    bool const isDisplayLinkKey = (key == "freesync" || key == "mode_320");
+    bool const isDisplayLinkChange = isDisplayLinkKey && (
+        !m_monitor.fullStateLoaded ||
+        (key == "freesync" && (value ? 1 : 0) != prevFreesync) ||
+        (key == "mode_320" && (value ? 1 : 0) != prevMode320));
+
     int effectiveVal = value;
     if (key == "picture_mode")
     {
@@ -831,30 +850,65 @@ void AppState::SetParam(std::string const& key, int value)
     else if (key == "game_timer") m_monitor.gameTimer = value;
     else if (key == "sound_output") m_monitor.soundOutput = value;
 
-    HoldParam(key);
+    uint64_t linkGen = 0;
+    DisplayLinkSnapshot linkSnap{};
+    if (isDisplayLinkChange)
+    {
+        linkGen = ++m_presetApplyGeneration;
+        linkSnap = CaptureDisplayLinkSnapshot();
+        m_hdrAutoFollowSuppressUntil = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        HoldParam(key, std::chrono::seconds(5));
+    }
+    else
+    {
+        HoldParam(key);
+    }
     Notify();
 
+    auto self = shared_from_this();
+    auto connection = m_connection.load();
     if (IsCompanion())
     {
         auto line = Ble::SetParamLine(key, effectiveVal);
         if (!line) return;
-        SendBluetoothRaw(Ble::Command::Set, std::move(*line), [this, key](auto reply) {
-            if (reply && reply->ok && key == "picture_mode")
-                RefreshBluetooth(true);
-        });
+        SendBluetoothRaw(Ble::Command::Set, std::move(*line),
+            [self, key, isDisplayLinkChange, linkSnap, linkGen, connection](auto reply) {
+                if (!reply || !reply->ok) return;
+                if (key == "picture_mode")
+                {
+                    self->RefreshBluetooth(true);
+                }
+                else if (isDisplayLinkChange)
+                {
+                    if (linkGen != self->m_presetApplyGeneration.load() || connection != self->m_connection.load()) return;
+                    self->StartPostDisplayLinkPhase(
+                        linkSnap, linkGen, connection, key == "mode_320", linkSnap.prevColorState,
+                        L"Display sync (" + Config::Utf8ToWide(key) + L")",
+                        [self] { self->RefreshBluetooth(true); });
+                }
+            });
     }
     else
     {
-        auto self = shared_from_this();
         auto snapState = m_monitor;
-        auto connection = m_connection.load();
-        std::thread([self, key, effectiveVal, snapState, connection] {
+        std::thread([self, key, effectiveVal, snapState, connection, isDisplayLinkChange, linkSnap, linkGen] {
             if (connection != self->m_connection) return;
             bool ok = Device::SetParamAdb(key, effectiveVal, snapState);
-            if (ok && key == "picture_mode")
+            if (!ok) return;
+            if (key == "picture_mode")
             {
                 std::this_thread::sleep_for(std::chrono::milliseconds(250));
                 self->Post([self] { self->RefreshFull(); });
+            }
+            else if (isDisplayLinkChange)
+            {
+                self->Post([self, key, linkSnap, linkGen, connection] {
+                    if (linkGen != self->m_presetApplyGeneration.load() || connection != self->m_connection.load()) return;
+                    self->StartPostDisplayLinkPhase(
+                        linkSnap, linkGen, connection, key == "mode_320", linkSnap.prevColorState,
+                        L"Display sync (" + Config::Utf8ToWide(key) + L")",
+                        [self] { self->RefreshFull(); });
+                });
             }
         }).detach();
     }
@@ -981,6 +1035,137 @@ void AppState::ResetPictureMode()
 
 // MARK: Preset Group Switching & Management
 
+AppState::DisplayLinkSnapshot AppState::CaptureDisplayLinkSnapshot() const
+{
+    DisplayLinkSnapshot snap{};
+    snap.configuredDisplayId = Config::HdrTargetDisplayId();
+    auto displays = HdrMonitor::EnumerateDisplays();
+    auto target = HdrMonitor::ResolveTargetDisplay(displays, snap.configuredDisplayId);
+    if (target)
+    {
+        snap.prevW = target->width;
+        snap.prevH = target->height;
+        snap.prevHz = target->refreshHz;
+        snap.prevColorState = HdrMonitor::QueryDisplayColorState(target->deviceName);
+    }
+    return snap;
+}
+
+void AppState::StartPostDisplayLinkPhase(
+    DisplayLinkSnapshot snapshot,
+    uint64_t gen,
+    uint64_t connection,
+    bool mode320Changing,
+    std::optional<HdrMonitor::DisplayColorState> targetColorState,
+    std::wstring logPrefix,
+    std::function<void()> onSettled)
+{
+    auto self = shared_from_this();
+    std::thread([self, snapshot = std::move(snapshot), gen, connection, mode320Changing,
+        targetColorState, logPrefix = std::move(logPrefix), onSettled = std::move(onSettled)]() mutable
+    {
+        auto cancelled = [&] {
+            return gen != self->m_presetApplyGeneration.load() || connection != self->m_connection.load();
+        };
+
+        // Phase 2a: Wait for Windows HPD / EDID switch to settle
+        auto start = std::chrono::steady_clock::now();
+        bool sawDisconnect = false;
+        bool sawModeChange = false;
+        constexpr int kMaxWaitMs = 4500;
+        while (!cancelled())
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            if (cancelled()) return;
+
+            auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - start).count();
+
+            auto displays = HdrMonitor::EnumerateDisplays();
+            auto target = HdrMonitor::ResolveTargetDisplay(displays, snapshot.configuredDisplayId);
+            if (!target || target->deviceName.empty())
+            {
+                sawDisconnect = true;
+                if (elapsedMs >= kMaxWaitMs) break;
+                continue;
+            }
+
+            if (snapshot.prevW > 0 && snapshot.prevH > 0 &&
+                (target->width != snapshot.prevW || target->height != snapshot.prevH ||
+                 std::abs(target->refreshHz - snapshot.prevHz) > 5))
+            {
+                sawModeChange = true;
+            }
+
+            bool ready = false;
+            if (sawModeChange)
+                ready = true;
+            else if (sawDisconnect && elapsedMs >= 1200)
+                ready = true;
+            else if (!mode320Changing && elapsedMs >= 1800)
+                ready = true;
+            else if (elapsedMs >= kMaxWaitMs)
+                ready = true;
+
+            if (ready)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(400));
+                break;
+            }
+        }
+        if (cancelled()) return;
+
+        // Phase 2b: Sync or preserve Windows color state (SDR / WCG / HDR) on the new EDID
+        bool toggledColor = false;
+        bool colorMatchedOrChanged = false;
+        if (targetColorState)
+        {
+            for (int attempt = 0; attempt < 4 && !cancelled(); ++attempt)
+            {
+                auto displays = HdrMonitor::EnumerateDisplays();
+                auto target = HdrMonitor::ResolveTargetDisplay(displays, snapshot.configuredDisplayId);
+                if (target && !target->deviceName.empty())
+                {
+                    auto res = HdrMonitor::SetDisplayColorState(*targetColorState, target->deviceName);
+                    if (res == HdrMonitor::HdrToggleResult::Changed)
+                    {
+                        toggledColor = true;
+                        colorMatchedOrChanged = true;
+                        Log::Line(logPrefix + L" restored/toggled Windows color (post-EDID) on " +
+                            target->deviceName + L" -> " + ColorStateLabel(*targetColorState));
+                        break;
+                    }
+                    if (res == HdrMonitor::HdrToggleResult::AlreadyMatched)
+                    {
+                        colorMatchedOrChanged = true;
+                        Log::Line(logPrefix + L" Windows color already matched on new EDID (" +
+                            target->deviceName + L": " + ColorStateLabel(*targetColorState) + L")");
+                        break;
+                    }
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(400));
+            }
+        }
+        if (cancelled()) return;
+
+        std::this_thread::sleep_for(std::chrono::milliseconds(toggledColor ? 900 : 250));
+        if (cancelled()) return;
+
+        // Phase 3: Hand back to UI thread
+        self->Post([self, gen, connection, targetColorState, colorMatchedOrChanged, onSettled = std::move(onSettled)]() mutable {
+            if (gen != self->m_presetApplyGeneration.load() || connection != self->m_connection.load()) return;
+            self->m_hdrAutoFollowSuppressUntil = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+            if (colorMatchedOrChanged && targetColorState)
+            {
+                bool const isHdr = (*targetColorState == HdrMonitor::DisplayColorState::Hdr);
+                self->m_lastWindowsHdr = isHdr;
+                self->m_monitor.windowsHdr = isHdr;
+            }
+            if (onSettled) onSettled();
+        });
+    }).detach();
+}
+
 void AppState::ApplyPresetById(std::string const& id, bool showHud)
 {
     auto const* preset = m_presets.FindById(id);
@@ -1006,11 +1191,9 @@ void AppState::ApplyPresetById(std::string const& id, bool showHud)
     PersistPresets();
 
     // Separate display-link / EDID-changing keys (source, mode_320, freesync).
-    // Windows stores HDR on/off independently per EDID (e.g., 1080p@320Hz vs 4K@160Hz),
-    // and toggling 320Hz triggers an EDID switch + HPD reconnect. If we toggle Windows HDR
-    // *before* changing 320Hz, Windows writes HDR onto the OLD EDID and then restores the
-    // NEW EDID's old HDR state after HPD. Always switch EDID/sync first, wait for Windows
-    // HPD to settle, then toggle Windows HDR on the new EDID, then apply picture params.
+    // Windows stores HDR/WCG independently per EDID (e.g., 1080p@320Hz vs 4K@160Hz, FreeSync ON vs OFF),
+    // and toggling FreeSync or 320Hz triggers an EDID switch + HPD reconnect. Always switch EDID/sync first,
+    // wait for Windows HPD to settle, restore/toggle Windows color state on the new EDID, then apply picture params.
     std::map<std::string, int> linkPayload;
     std::map<std::string, int> remainingPayload;
     bool willChangeLink = false;
@@ -1039,14 +1222,26 @@ void AppState::ApplyPresetById(std::string const& id, bool showHud)
         }
     }
 
-    if (wantsSystemHdrToggle && willChangeLink && m_online)
+    if (willChangeLink && m_online)
     {
-        auto configuredDisplayId = Config::HdrTargetDisplayId();
-        auto preDisplays = HdrMonitor::EnumerateDisplays();
-        auto preTarget = HdrMonitor::ResolveTargetDisplay(preDisplays, configuredDisplayId);
-        int prevW = preTarget ? preTarget->width : 0;
-        int prevH = preTarget ? preTarget->height : 0;
-        int prevHz = preTarget ? preTarget->refreshHz : 0;
+        auto linkSnap = CaptureDisplayLinkSnapshot();
+        std::optional<HdrMonitor::DisplayColorState> targetColorState;
+        if (preset->systemHdr == GPro::SystemHdrAction::ForceHdr)
+        {
+            targetColorState = HdrMonitor::DisplayColorState::Hdr;
+        }
+        else if (preset->systemHdr == GPro::SystemHdrAction::ForceSdr)
+        {
+            targetColorState = (linkSnap.prevColorState && *linkSnap.prevColorState == HdrMonitor::DisplayColorState::Wcg)
+                ? HdrMonitor::DisplayColorState::Wcg
+                : HdrMonitor::DisplayColorState::Sdr;
+        }
+        else
+        {
+            // SystemHdrAction::Unchanged — preserve the pre-switch Windows color state (SDR / WCG / HDR)
+            // so switching EDID does not unexpectedly jump to another EDID's cached HDR state.
+            targetColorState = linkSnap.prevColorState;
+        }
 
         m_hdrAutoFollowSuppressUntil = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         if (auto it = linkPayload.find("source"); it != linkPayload.end()) { m_monitor.source = it->second; HoldParam("source", std::chrono::seconds(5)); }
@@ -1055,113 +1250,21 @@ void AppState::ApplyPresetById(std::string const& id, bool showHud)
 
         if (showHud)
             ShowActionHud(L"预设组 · " + Config::Utf8ToWide(presetName),
-                L"正在切换刷新率/同步模式，随后联动系统 HDR…");
+                wantsSystemHdrToggle
+                    ? L"正在切换刷新率/同步模式，随后联动系统 HDR…"
+                    : L"正在切换刷新率/同步模式，随后应用画面参数…");
 
         auto self = shared_from_this();
         auto connection = m_connection.load();
-
-        auto runPostLinkPhase = [self, remainingPayload = std::move(remainingPayload), presetName = std::move(presetName),
-            desiredHdr, showHud, connection, gen, configuredDisplayId = std::move(configuredDisplayId),
-            prevW, prevH, prevHz, mode320Changing]() mutable
+        auto onSettled = [self, remainingPayload = std::move(remainingPayload),
+            presetName = std::move(presetName), desiredHdr, showHud]() mutable
         {
-            auto cancelled = [&] {
-                return gen != self->m_presetApplyGeneration.load() || connection != self->m_connection.load();
-            };
-
-            // Phase 2a: Wait for Windows HPD / EDID switch to settle
-            auto start = std::chrono::steady_clock::now();
-            bool sawDisconnect = false;
-            bool sawModeChange = false;
-            constexpr int kMaxWaitMs = 4500;
-            while (!cancelled())
-            {
-                std::this_thread::sleep_for(std::chrono::milliseconds(200));
-                if (cancelled()) return;
-
-                auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-                    std::chrono::steady_clock::now() - start).count();
-
-                auto displays = HdrMonitor::EnumerateDisplays();
-                auto target = HdrMonitor::ResolveTargetDisplay(displays, configuredDisplayId);
-                if (!target || target->deviceName.empty())
-                {
-                    sawDisconnect = true;
-                    if (elapsedMs >= kMaxWaitMs) break;
-                    continue;
-                }
-
-                if (prevW > 0 && prevH > 0 &&
-                    (target->width != prevW || target->height != prevH || std::abs(target->refreshHz - prevHz) > 5))
-                {
-                    sawModeChange = true;
-                }
-
-                bool ready = false;
-                if (sawModeChange)
-                    ready = true;
-                else if (sawDisconnect && elapsedMs >= 1200)
-                    ready = true;
-                else if (!mode320Changing && elapsedMs >= 1800)
-                    ready = true;
-                else if (elapsedMs >= kMaxWaitMs)
-                    ready = true;
-
-                if (ready)
-                {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(400));
-                    break;
-                }
-            }
-            if (cancelled()) return;
-
-            // Phase 2b: Apply Windows HDR on the NEW EDID (retry briefly if CCD is still settling)
-            bool toggledHdr = false;
-            bool hdrMatchedOrChanged = false;
-            for (int attempt = 0; attempt < 4 && !cancelled(); ++attempt)
-            {
-                auto displays = HdrMonitor::EnumerateDisplays();
-                auto target = HdrMonitor::ResolveTargetDisplay(displays, configuredDisplayId);
-                if (target && !target->deviceName.empty())
-                {
-                    auto res = HdrMonitor::SetWindowsHdrEnabled(desiredHdr, target->deviceName);
-                    if (res == HdrMonitor::HdrToggleResult::Changed)
-                    {
-                        toggledHdr = true;
-                        hdrMatchedOrChanged = true;
-                        Log::Line(L"Preset toggled Windows HDR (post-EDID) on " + target->deviceName + (desiredHdr ? L" -> HDR" : L" -> SDR"));
-                        break;
-                    }
-                    if (res == HdrMonitor::HdrToggleResult::AlreadyMatched)
-                    {
-                        hdrMatchedOrChanged = true;
-                        Log::Line(L"Preset Windows HDR already matched on new EDID (" + target->deviceName + (desiredHdr ? L": HDR)" : L": SDR)"));
-                        break;
-                    }
-                }
-                std::this_thread::sleep_for(std::chrono::milliseconds(400));
-            }
-            if (cancelled()) return;
-
-            std::this_thread::sleep_for(std::chrono::milliseconds(toggledHdr ? 900 : 250));
-            if (cancelled()) return;
-
-            // Phase 3: Apply remaining picture/game/light/audio parameters on UI thread
-            self->Post([self, remainingPayload = std::move(remainingPayload), presetName = std::move(presetName),
-                desiredHdr, showHud, connection, gen, hdrMatchedOrChanged] {
-                if (gen != self->m_presetApplyGeneration.load() || connection != self->m_connection.load()) return;
-                self->m_hdrAutoFollowSuppressUntil = std::chrono::steady_clock::now() + std::chrono::seconds(4);
-                if (hdrMatchedOrChanged)
-                {
-                    self->m_lastWindowsHdr = desiredHdr;
-                    self->m_monitor.windowsHdr = desiredHdr;
-                }
-                if (!remainingPayload.empty())
-                    self->ApplyPresetPayload(remainingPayload, presetName, desiredHdr, showHud);
-                else if (self->IsCompanion())
-                    self->RefreshBluetooth(true);
-                else
-                    self->RefreshFull();
-            });
+            if (!remainingPayload.empty())
+                self->ApplyPresetPayload(remainingPayload, presetName, desiredHdr, showHud);
+            else if (self->IsCompanion())
+                self->RefreshBluetooth(true);
+            else
+                self->RefreshFull();
         };
 
         // Phase 1: Send EDID/sync changes to the monitor first
@@ -1171,12 +1274,17 @@ void AppState::ApplyPresetById(std::string const& id, bool showHud)
             auto line = Ble::PresetLine(json);
             if (line)
             {
-                SendBluetoothRaw(Ble::Command::Preset, std::move(*line), [self, runPostLinkPhase = std::move(runPostLinkPhase), connection, gen](auto reply) mutable {
-                    if (gen != self->m_presetApplyGeneration.load() || connection != self->m_connection.load()) return;
-                    if (reply && reply->ok)
-                        self->ApplyBluetoothState(*reply);
-                    std::thread(std::move(runPostLinkPhase)).detach();
-                });
+                SendBluetoothRaw(Ble::Command::Preset, std::move(*line),
+                    [self, linkSnap = std::move(linkSnap), gen, connection, mode320Changing,
+                     targetColorState, onSettled = std::move(onSettled)](auto reply) mutable
+                    {
+                        if (gen != self->m_presetApplyGeneration.load() || connection != self->m_connection.load()) return;
+                        if (reply && reply->ok)
+                            self->ApplyBluetoothState(*reply);
+                        self->StartPostDisplayLinkPhase(
+                            std::move(linkSnap), gen, connection, mode320Changing,
+                            targetColorState, L"Preset", std::move(onSettled));
+                    });
                 return;
             }
         }
@@ -1184,10 +1292,20 @@ void AppState::ApplyPresetById(std::string const& id, bool showHud)
         {
             auto snapState = m_monitor;
             bool hasBackRgb = m_capabilities.hasBackRgbLight;
-            std::thread([linkPayload = std::move(linkPayload), snapState, hasBackRgb, runPostLinkPhase = std::move(runPostLinkPhase), self, connection, gen]() mutable {
+            std::thread([linkPayload = std::move(linkPayload), snapState, hasBackRgb,
+                linkSnap = std::move(linkSnap), gen, connection, mode320Changing,
+                targetColorState, onSettled = std::move(onSettled), self]() mutable
+            {
                 if (gen != self->m_presetApplyGeneration.load() || connection != self->m_connection.load()) return;
                 Device::ApplyPresetAdb(linkPayload, snapState, hasBackRgb);
-                runPostLinkPhase();
+                self->Post([self, linkSnap = std::move(linkSnap), gen, connection, mode320Changing,
+                    targetColorState, onSettled = std::move(onSettled)]() mutable
+                {
+                    if (gen != self->m_presetApplyGeneration.load() || connection != self->m_connection.load()) return;
+                    self->StartPostDisplayLinkPhase(
+                        std::move(linkSnap), gen, connection, mode320Changing,
+                        targetColorState, L"Preset", std::move(onSettled));
+                });
             }).detach();
             return;
         }

@@ -33,6 +33,32 @@ using namespace winrt::Microsoft::UI::Xaml::Media;
 
 namespace
 {
+    void HideTextBoxDeleteButton(DependencyObject const& node)
+    {
+        if (!node) return;
+        int count = VisualTreeHelper::GetChildrenCount(node);
+        for (int i = 0; i < count; ++i)
+        {
+            auto child = VisualTreeHelper::GetChild(node, i);
+            if (auto fe = child.try_as<FrameworkElement>(); fe && fe.Name() == L"DeleteButton")
+            {
+                fe.Width(0);
+                fe.MinWidth(0);
+                fe.MaxWidth(0);
+                fe.Margin(ThicknessHelper::FromLengths(0, 0, 0, 0));
+                fe.Opacity(0);
+                fe.IsHitTestVisible(false);
+                if (auto ctrl = child.try_as<Control>())
+                {
+                    ctrl.Padding(ThicknessHelper::FromLengths(0, 0, 0, 0));
+                    ctrl.IsTabStop(false);
+                }
+                return;
+            }
+            HideTextBoxDeleteButton(child);
+        }
+    }
+
     constexpr uint32_t kModChoices[] = {
         0,
         GPro::kModControl | GPro::kModAlt,
@@ -305,6 +331,36 @@ namespace
         auto chosen = overrideSz ? overrideSz : physical;
         if (!chosen) return std::nullopt;
         return chosen->first > 1920 || chosen->second > 1080;
+    }
+
+    std::optional<int> ParseWmOverrideDensity(std::wstring_view output)
+    {
+        size_t start = 0;
+        while (start < output.size())
+        {
+            size_t end = output.find(L'\n', start);
+            if (end == std::wstring_view::npos) end = output.size();
+            auto line = output.substr(start, end - start);
+            if (!line.empty() && line.back() == L'\r') line.remove_suffix(1);
+            if (line.find(L"Override density") != std::wstring_view::npos)
+            {
+                auto colon = line.rfind(L':');
+                if (colon != std::wstring_view::npos)
+                {
+                    auto val = line.substr(colon + 1);
+                    while (!val.empty() && iswspace(val.front())) val.remove_prefix(1);
+                    while (!val.empty() && iswspace(val.back())) val.remove_suffix(1);
+                    try
+                    {
+                        int dpi = std::stoi(std::wstring(val));
+                        if (dpi > 0) return dpi;
+                    }
+                    catch (...) {}
+                }
+            }
+            start = end + 1;
+        }
+        return std::nullopt;
     }
 
     std::wstring FormatAdbInstallError(std::wstring const& output)
@@ -1170,13 +1226,86 @@ StackPanel SettingsWindow::BuildPresetsTab()
     m_edRgbSection = StackPanel();
     m_edRgbSection.Spacing(6);
     m_edRgbSection.Visibility(Visibility::Collapsed);
-    auto addGain = [&](wchar_t const* title, Slider& s) {
-        s = Slider(); s.Header(box_value(title)); s.Minimum(524); s.Maximum(1524); s.StepFrequency(10); s.Value(1024);
-        m_edRgbSection.Children().Append(s);
+    auto addGain = [&](wchar_t const* title, Slider& s, TextBox& box) {
+        Grid row;
+        row.ColumnSpacing(8);
+        AddCol(row, GridUnitType::Pixel, 56);
+        AddCol(row, GridUnitType::Star, 1);
+        AddCol(row, GridUnitType::Pixel, 52);
+
+        TextBlock lbl;
+        lbl.Text(title);
+        lbl.FontSize(12);
+        lbl.Opacity(0.75);
+        lbl.VerticalAlignment(VerticalAlignment::Center);
+        row.Children().Append(lbl);
+
+        s = Slider();
+        s.Minimum(524); s.Maximum(1524); s.StepFrequency(1); s.Value(1024);
+        s.VerticalAlignment(VerticalAlignment::Center);
+        Grid::SetColumn(s, 1);
+        row.Children().Append(s);
+
+        box = TextBox();
+        box.Text(L"1024");
+        box.FontSize(12);
+        box.MaxLength(4);
+        box.MinWidth(0);
+        box.TextAlignment(TextAlignment::Center);
+        box.Padding(ThicknessHelper::FromLengths(4, 4, 4, 4));
+        box.MinHeight(28);
+        box.VerticalAlignment(VerticalAlignment::Center);
+        box.Loaded([box](auto const&, auto const&) {
+            HideTextBoxDeleteButton(box);
+        });
+        box.BeforeTextChanging([](TextBox const&, TextBoxBeforeTextChangingEventArgs const& e) {
+            for (wchar_t ch : e.NewText())
+            {
+                if (ch < L'0' || ch > L'9')
+                {
+                    e.Cancel(true);
+                    return;
+                }
+            }
+        });
+        Grid::SetColumn(box, 2);
+        row.Children().Append(box);
+
+        auto commitBox = [s, box]() {
+            int cur = std::clamp(static_cast<int>(std::lround(s.Value())), 524, 1524);
+            try {
+                std::wstring raw(box.Text());
+                size_t idx = 0;
+                int parsed = std::stoi(raw, &idx);
+                if (idx == raw.size()) {
+                    cur = std::clamp(parsed, 524, 1524);
+                }
+            } catch (...) {}
+            auto normalized = std::to_wstring(cur);
+            if (box.Text() != normalized) box.Text(normalized);
+            if (static_cast<int>(std::lround(s.Value())) != cur) s.Value(cur);
+        };
+
+        s.ValueChanged([box](auto const&, auto const& e) {
+            int v = std::clamp(static_cast<int>(std::lround(e.NewValue())), 524, 1524);
+            if (box.FocusState() == FocusState::Unfocused) {
+                auto txt = std::to_wstring(v);
+                if (box.Text() != txt) box.Text(txt);
+            }
+        });
+        box.LostFocus([commitBox](auto const&, auto const&) { commitBox(); });
+        box.KeyDown([commitBox](auto const&, auto const& e) {
+            if (e.Key() == winrt::Windows::System::VirtualKey::Enter) {
+                commitBox();
+                e.Handled(true);
+            }
+        });
+
+        m_edRgbSection.Children().Append(row);
     };
-    addGain(L"红增益 (524-1524)", m_edRedGain);
-    addGain(L"绿增益 (524-1524)", m_edGreenGain);
-    addGain(L"蓝增益 (524-1524)", m_edBlueGain);
+    addGain(L"红增益", m_edRedGain, m_edRedGainBox);
+    addGain(L"绿增益", m_edGreenGain, m_edGreenGainBox);
+    addGain(L"蓝增益", m_edBlueGain, m_edBlueGainBox);
     picBody.Children().Append(m_edRgbSection);
 
     Grid pRow3; pRow3.ColumnSpacing(8); AddCol(pRow3, GridUnitType::Star, 1); AddCol(pRow3, GridUnitType::Star, 1);
@@ -1611,7 +1740,7 @@ StackPanel SettingsWindow::BuildTvTab()
     adbCard.Child(adbBox);
     tab.Children().Append(adbCard);
 
-    // 2. Maintenance Card: 4K UI + Install Third-Party APK
+    // 2. Maintenance Card: 4K UI Mode
     Border maintCard;
     maintCard.Background(cardBg);
     maintCard.BorderBrush(cardBorder);
@@ -1757,40 +1886,101 @@ StackPanel SettingsWindow::BuildTvTab()
     ui4kBox.Children().Append(m_tv4kStatusText);
 
     maintBody.Children().Append(ui4kBox);
+    maintCard.Child(maintBody);
+    tab.Children().Append(maintCard);
 
-    Border divider;
-    divider.Height(1);
-    divider.Background(cardBorder);
-    maintBody.Children().Append(divider);
+    // 3. Install Third-Party APK Card (dashed dropzone; click anywhere or drag-and-drop)
+    Border apkCard;
+    apkCard.Background(cardBg);
+    apkCard.BorderBrush(cardBorder);
+    apkCard.BorderThickness(Thickness{ 1, 1, 1, 1 });
+    apkCard.CornerRadius(CornerRadius{ 8, 8, 8, 8 });
+    apkCard.Padding(Thickness{ 12, 10, 12, 10 });
 
-    // Section B: Install Third-Party APK (click + drag-and-drop)
-    m_tvApkDropZone = Border();
+    StackPanel apkCardBody;
+    apkCardBody.Spacing(10);
+
+    StackPanel apkHeader;
+    apkHeader.Orientation(Orientation::Horizontal);
+    apkHeader.Spacing(8);
+
+    FontIcon apkHeaderIcon;
+    apkHeaderIcon.Glyph(L"\uE7B8");
+    apkHeaderIcon.FontSize(14);
+    apkHeaderIcon.Foreground(secondaryBrush);
+    apkHeaderIcon.VerticalAlignment(VerticalAlignment::Center);
+    apkHeader.Children().Append(apkHeaderIcon);
+
+    TextBlock apkTitle;
+    apkTitle.Text(L"安装第三方 APK 到显示器");
+    apkTitle.FontSize(13);
+    apkTitle.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+    apkTitle.VerticalAlignment(VerticalAlignment::Center);
+    apkHeader.Children().Append(apkTitle);
+    apkCardBody.Children().Append(apkHeader);
+
+    m_tvApkDropZone = Grid();
     m_tvApkDropZone.AllowDrop(true);
-    m_tvApkDropZone.CornerRadius(CornerRadius{ 6, 6, 6, 6 });
-    m_tvApkDropZone.Padding(Thickness{ 6, 4, 6, 4 });
-    m_tvApkDropZone.Margin(Thickness{ -6, -4, -6, -4 });
-    m_tvApkDropZone.BorderThickness(Thickness{ 1, 1, 1, 1 });
-    m_tvApkDropZone.BorderBrush(Ui::Brush(Ui::Rgba(0, 0, 0, 0)));
     m_tvApkDropZone.Background(Ui::Brush(Ui::Rgba(0, 0, 0, 0)));
+    m_tvApkDropZone.MinHeight(124);
 
-    auto setDropHighlight = [this](bool active) {
-        if (!m_tvApkDropZone) return;
-        if (active)
-        {
-            auto pal = Ui::Palette(m_root && m_root.ActualTheme() == ElementTheme::Dark);
-            m_tvApkDropZone.BorderBrush(Ui::Brush(pal.Accent));
-            m_tvApkDropZone.Background(Ui::Brush(pal.AccentFill));
-            if (m_tvApkHintText) m_tvApkHintText.Text(L"松开鼠标，立即通过 ADB 安装拖入的 APK");
-        }
-        else
-        {
-            m_tvApkDropZone.BorderBrush(Ui::Brush(Ui::Rgba(0, 0, 0, 0)));
-            m_tvApkDropZone.Background(Ui::Brush(Ui::Rgba(0, 0, 0, 0)));
-            if (m_tvApkHintText) m_tvApkHintText.Text(L"点击选择，或直接将 .apk 文件拖入此处安装（支持多选）");
-        }
-    };
+    m_tvApkDropOutline = winrt::Microsoft::UI::Xaml::Shapes::Rectangle();
+    m_tvApkDropOutline.RadiusX(8);
+    m_tvApkDropOutline.RadiusY(8);
+    m_tvApkDropOutline.StrokeThickness(1.5);
+    DoubleCollection dashes;
+    dashes.Append(4.0);
+    dashes.Append(3.0);
+    m_tvApkDropOutline.StrokeDashArray(dashes);
+    m_tvApkDropOutline.IsHitTestVisible(false);
+    m_tvApkDropOutline.HorizontalAlignment(HorizontalAlignment::Stretch);
+    m_tvApkDropOutline.VerticalAlignment(VerticalAlignment::Stretch);
+    m_tvApkDropZone.Children().Append(m_tvApkDropOutline);
 
-    m_tvApkDropZone.DragOver([this, setDropHighlight](auto const&, DragEventArgs const& e) {
+    StackPanel apkDropContent;
+    apkDropContent.Spacing(8);
+    apkDropContent.Padding(Thickness{ 16, 18, 16, 18 });
+    apkDropContent.HorizontalAlignment(HorizontalAlignment::Center);
+    apkDropContent.VerticalAlignment(VerticalAlignment::Center);
+
+    m_tvApkDropIcon = FontIcon();
+    m_tvApkDropIcon.Glyph(L"\uE896");
+    m_tvApkDropIcon.FontSize(26);
+    m_tvApkDropIcon.HorizontalAlignment(HorizontalAlignment::Center);
+    apkDropContent.Children().Append(m_tvApkDropIcon);
+
+    m_tvApkHintText = TextBlock();
+    m_tvApkHintText.Text(L"将 .apk 文件拖拽到此处，或点击此处选择安装包（支持多选）");
+    m_tvApkHintText.FontSize(12.5);
+    m_tvApkHintText.TextWrapping(TextWrapping::Wrap);
+    m_tvApkHintText.TextAlignment(TextAlignment::Center);
+    m_tvApkHintText.HorizontalAlignment(HorizontalAlignment::Center);
+    apkDropContent.Children().Append(m_tvApkHintText);
+
+    m_tvInstallApkBtn = Button();
+    m_tvInstallApkBtn.Content(box_value(L"选择 .apk 文件…"));
+    m_tvInstallApkBtn.HorizontalAlignment(HorizontalAlignment::Center);
+    m_tvInstallApkBtn.Margin(Thickness{ 0, 2, 0, 0 });
+    m_tvInstallApkBtn.Click([this](auto const&, auto const&) { PickAndInstallTvApks(); });
+    m_tvInstallApkBtn.Tapped([](auto const&, TappedRoutedEventArgs const& e) { e.Handled(true); });
+    apkDropContent.Children().Append(m_tvInstallApkBtn);
+
+    m_tvApkDropZone.Children().Append(apkDropContent);
+
+    m_tvApkDropZone.PointerEntered([this](auto const&, PointerRoutedEventArgs const&) {
+        m_tvApkHovered = true;
+        UpdateApkDropZoneVisual();
+    });
+    m_tvApkDropZone.PointerExited([this](auto const&, PointerRoutedEventArgs const&) {
+        m_tvApkHovered = false;
+        UpdateApkDropZoneVisual();
+    });
+    m_tvApkDropZone.Tapped([this](auto const&, TappedRoutedEventArgs const& e) {
+        if (e.Handled() || m_tvBusy) return;
+        e.Handled(true);
+        PickAndInstallTvApks();
+    });
+    m_tvApkDropZone.DragOver([this](auto const&, DragEventArgs const& e) {
         using namespace winrt::Windows::ApplicationModel::DataTransfer;
         if (m_tvBusy)
         {
@@ -1802,18 +1992,21 @@ StackPanel SettingsWindow::BuildTvTab()
             e.AcceptedOperation(DataPackageOperation::Copy);
             e.DragUIOverride().Caption(L"安装 APK 到显示器");
             e.DragUIOverride().IsCaptionVisible(true);
-            setDropHighlight(true);
+            m_tvApkDragging = true;
+            UpdateApkDropZoneVisual();
         }
     });
-    m_tvApkDropZone.DragLeave([setDropHighlight](auto const&, DragEventArgs const&) {
-        setDropHighlight(false);
+    m_tvApkDropZone.DragLeave([this](auto const&, DragEventArgs const&) {
+        m_tvApkDragging = false;
+        UpdateApkDropZoneVisual();
     });
-    m_tvApkDropZone.Drop([this, setDropHighlight](auto const&, DragEventArgs const& e) {
+    m_tvApkDropZone.Drop([this](auto const&, DragEventArgs const& e) {
         using namespace winrt::Windows::ApplicationModel::DataTransfer;
         using namespace winrt::Windows::Foundation;
         using namespace winrt::Windows::Foundation::Collections;
         using namespace winrt::Windows::Storage;
-        setDropHighlight(false);
+        m_tvApkDragging = false;
+        UpdateApkDropZoneVisual();
         if (m_tvBusy)
         {
             SetTvInlineStatus(m_tvApkStatusText, L"当前有正在执行的 TV 操作，请稍候完成后再拖入。", 2);
@@ -1855,51 +2048,18 @@ StackPanel SettingsWindow::BuildTvTab()
         });
     });
 
-    StackPanel apkBox;
-    apkBox.Spacing(6);
-
-    Grid apkRow;
-    apkRow.ColumnSpacing(10);
-    AddCol(apkRow, GridUnitType::Star, 1);
-    AddCol(apkRow, GridUnitType::Auto, 0);
-
-    StackPanel apkLeft;
-    apkLeft.Spacing(2);
-
-    TextBlock apkTitle;
-    apkTitle.Text(L"安装第三方 TV 应用（APK）");
-    apkTitle.FontSize(12.5);
-    apkTitle.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
-    apkLeft.Children().Append(apkTitle);
-
-    m_tvApkHintText = TextBlock();
-    m_tvApkHintText.Text(L"点击选择，或直接将 .apk 文件拖入此处安装（支持多选）");
-    m_tvApkHintText.FontSize(12);
-    m_tvApkHintText.TextWrapping(TextWrapping::Wrap);
-    m_tvApkHintText.Foreground(secondaryBrush);
-    apkLeft.Children().Append(m_tvApkHintText);
-    apkRow.Children().Append(apkLeft);
-
-    m_tvInstallApkBtn = Button();
-    m_tvInstallApkBtn.Content(box_value(L"选择 APK 安装…"));
-    m_tvInstallApkBtn.VerticalAlignment(VerticalAlignment::Center);
-    m_tvInstallApkBtn.Click([this](auto const&, auto const&) { PickAndInstallTvApks(); });
-    Grid::SetColumn(m_tvInstallApkBtn, 1);
-    apkRow.Children().Append(m_tvInstallApkBtn);
-    apkBox.Children().Append(apkRow);
+    UpdateApkDropZoneVisual();
+    apkCardBody.Children().Append(m_tvApkDropZone);
 
     m_tvApkStatusText = TextBlock();
     m_tvApkStatusText.FontSize(12);
     m_tvApkStatusText.TextWrapping(TextWrapping::Wrap);
     m_tvApkStatusText.Foreground(secondaryBrush);
     m_tvApkStatusText.Visibility(Visibility::Collapsed);
-    apkBox.Children().Append(m_tvApkStatusText);
+    apkCardBody.Children().Append(m_tvApkStatusText);
 
-    m_tvApkDropZone.Child(apkBox);
-    maintBody.Children().Append(m_tvApkDropZone);
-
-    maintCard.Child(maintBody);
-    tab.Children().Append(maintCard);
+    apkCard.Child(apkCardBody);
+    tab.Children().Append(apkCard);
 
     // 3. Independent Display Microphone Card (default OFF, multiplexed on TCP 27892)
     Border micCard;
@@ -2086,6 +2246,37 @@ void SettingsWindow::SetTvBusy(bool busy)
     if (m_tvReset1080Btn) m_tvReset1080Btn.IsEnabled(!busy);
     if (m_tvInstallApkBtn) m_tvInstallApkBtn.IsEnabled(!busy);
     if (m_tv4kConfirmOkBtn) m_tv4kConfirmOkBtn.IsEnabled(!busy);
+    if (m_tvApkDropZone) m_tvApkDropZone.Opacity(busy ? 0.6 : 1.0);
+    UpdateApkDropZoneVisual();
+}
+
+void SettingsWindow::UpdateApkDropZoneVisual()
+{
+    if (!m_tvApkDropOutline) return;
+    bool dark = m_root && m_root.ActualTheme() == ElementTheme::Dark;
+    auto pal = Ui::Palette(dark);
+
+    if (m_tvApkDragging)
+    {
+        m_tvApkDropOutline.Stroke(Ui::Brush(pal.Accent));
+        m_tvApkDropOutline.Fill(Ui::Brush(pal.AccentFill));
+        if (m_tvApkDropIcon) m_tvApkDropIcon.Foreground(Ui::Brush(pal.Accent));
+        if (m_tvApkHintText) m_tvApkHintText.Text(L"松开鼠标，立即通过 ADB 安装拖入的 APK");
+    }
+    else if (m_tvApkHovered && !m_tvBusy)
+    {
+        m_tvApkDropOutline.Stroke(Ui::Brush(pal.Accent));
+        m_tvApkDropOutline.Fill(Ui::Brush(dark ? Ui::Rgba(0x16, 0xFF, 0xFF, 0xFF) : Ui::Rgba(0x0E, 0x00, 0x00, 0x00)));
+        if (m_tvApkDropIcon) m_tvApkDropIcon.Foreground(Ui::Brush(pal.PrimaryText));
+        if (m_tvApkHintText) m_tvApkHintText.Text(L"将 .apk 文件拖拽到此处，或点击此处选择安装包（支持多选）");
+    }
+    else
+    {
+        m_tvApkDropOutline.Stroke(Ui::Brush(dark ? Ui::Rgba(0x40, 0xFF, 0xFF, 0xFF) : Ui::Rgba(0x28, 0x00, 0x00, 0x00)));
+        m_tvApkDropOutline.Fill(Ui::Brush(dark ? Ui::Rgba(0x0C, 0xFF, 0xFF, 0xFF) : Ui::Rgba(0x07, 0x00, 0x00, 0x00)));
+        if (m_tvApkDropIcon) m_tvApkDropIcon.Foreground(Ui::Brush(pal.SecondaryText));
+        if (m_tvApkHintText) m_tvApkHintText.Text(L"将 .apk 文件拖拽到此处，或点击此处选择安装包（支持多选）");
+    }
 }
 
 void SettingsWindow::SetTvInlineStatus(TextBlock const& target, std::wstring const& text, int severity)
@@ -2129,12 +2320,15 @@ void SettingsWindow::ProbeTvAdbAnd4kState()
     std::thread([this, alive, dq, target]() {
         bool connected = Adb::ConnectTo(target);
         std::optional<bool> is4k;
+        std::optional<int> overrideDensity;
         if (connected)
         {
             if (auto out = Adb::ShellOn(target, L"wm size", 5000))
                 is4k = ParseWmSizeIs4k(*out);
+            if (auto out = Adb::ShellOn(target, L"wm density", 5000))
+                overrideDensity = ParseWmOverrideDensity(*out);
         }
-        dq.TryEnqueue([this, alive, target, connected, is4k]() {
+        dq.TryEnqueue([this, alive, target, connected, is4k, overrideDensity]() {
             if (!*alive) return;
             SetTvBusy(false);
             if (!connected)
@@ -2145,10 +2339,22 @@ void SettingsWindow::ProbeTvAdbAnd4kState()
             SetTvInlineStatus(m_tvAdbStatusText, L"ADB 在线（" + target + L"）", 1);
             if (m_tv4kStateText)
             {
-                if (is4k.has_value())
-                    m_tv4kStateText.Text(*is4k ? L"当前：4K UI" : L"当前：1080p 默认");
-                else
+                if (!is4k.has_value())
+                {
                     m_tv4kStateText.Text(L"当前：未知");
+                }
+                else if (!*is4k && overrideDensity && *overrideDensity >= 480)
+                {
+                    m_tv4kStateText.Text(L"当前：1080p / DPI " + std::to_wstring(*overrideDensity) + L"（错配，请恢复默认）");
+                }
+                else if (*is4k && overrideDensity && *overrideDensity < 480)
+                {
+                    m_tv4kStateText.Text(L"当前：4K / DPI " + std::to_wstring(*overrideDensity) + L"（错配，请重试）");
+                }
+                else
+                {
+                    m_tv4kStateText.Text(*is4k ? L"当前：4K UI" : L"当前：1080p 默认");
+                }
             }
         });
     }).detach();
@@ -2214,6 +2420,7 @@ void SettingsWindow::ExecuteTv4kToggle(bool enable)
     std::wstring target = *addr;
     std::thread([this, alive, dq, target, enable]() {
         bool ok = false;
+        bool partialMismatch = false;
         std::wstring err;
         if (!Adb::ConnectTo(target))
         {
@@ -2221,11 +2428,31 @@ void SettingsWindow::ExecuteTv4kToggle(bool enable)
         }
         else
         {
-            auto r1 = Adb::ShellOn(target, enable ? L"wm size 3840x2160" : L"wm size reset", 5000);
-            auto r2 = r1 ? Adb::ShellOn(target, enable ? L"wm density 640" : L"wm density reset", 5000) : std::nullopt;
+            auto r1 = Adb::ShellOn(target, enable ? L"wm size 3840x2160" : L"wm size reset", 10000);
+            auto r2 = Adb::ShellOn(target, enable ? L"wm density 640" : L"wm density reset", 10000);
             if (!r1 || !r2)
             {
-                err = L"写入分辨率或 DPI 失败，请检查 ADB 授权状态。";
+                Log::Line(L"TV 4K UI toggle failed (enable=" + std::wstring(enable ? L"1" : L"0") +
+                          L", sizeOk=" + std::wstring(r1 ? L"1" : L"0") +
+                          L", densityOk=" + std::wstring(r2 ? L"1" : L"0") + L")");
+                if (!r1 && !r2)
+                {
+                    err = L"分辨率与 DPI 均写入失败（未重启），请检查 ADB 连接后重试。";
+                }
+                else if (r1 && !r2)
+                {
+                    partialMismatch = true;
+                    err = enable
+                        ? L"分辨率已设为 4K，但 DPI 640 写入失败（未重启），请再次点击重试以避免显示比例错配。"
+                        : L"分辨率已恢复默认，但 DPI 重置失败（未重启），请再次点击「恢复默认」重试以避免显示比例错配。";
+                }
+                else
+                {
+                    partialMismatch = true;
+                    err = enable
+                        ? L"DPI 已设为 640，但 4K 分辨率写入失败（未重启），请再次点击重试以避免显示比例错配。"
+                        : L"DPI 已重置，但分辨率恢复失败（未重启），请再次点击「恢复默认」重试以避免显示比例错配。";
+                }
             }
             else
             {
@@ -2234,11 +2461,13 @@ void SettingsWindow::ExecuteTv4kToggle(bool enable)
                 ok = true;
             }
         }
-        dq.TryEnqueue([this, alive, enable, ok, err]() {
+        dq.TryEnqueue([this, alive, enable, ok, partialMismatch, err]() {
             if (!*alive) return;
             SetTvBusy(false);
             if (!ok)
             {
+                if (partialMismatch && m_tv4kStateText)
+                    m_tv4kStateText.Text(L"当前：分辨率/DPI 错配（请重试）");
                 SetTvInlineStatus(m_tv4kStatusText, err, 2);
                 return;
             }
@@ -2380,6 +2609,7 @@ void SettingsWindow::ApplyTheme()
     m_root.Background(Ui::Brush(Ui::Rgba(0, 0, 0, 0)));
     BOOL dark = m_root.ActualTheme() == ElementTheme::Dark;
     DwmSetWindowAttribute(m_hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+    UpdateApkDropZoneVisual();
 }
 
 void SettingsWindow::ClearError()
@@ -2843,9 +3073,15 @@ void SettingsWindow::LoadSlotFieldsToEditor(bool hdrSlot)
     int ct = getOr("color_temp", 1);
     m_edColorTemp.SelectedIndex(IndexOf(kColorTemps, ct, 1));
     m_edRgbSection.Visibility(ct == 3 ? Visibility::Visible : Visibility::Collapsed);
-    m_edRedGain.Value(std::clamp(getOr("red_gain", 1024), 524, 1524));
-    m_edGreenGain.Value(std::clamp(getOr("green_gain", 1024), 524, 1524));
-    m_edBlueGain.Value(std::clamp(getOr("blue_gain", 1024), 524, 1524));
+    int rGain = std::clamp(getOr("red_gain", 1024), 524, 1524);
+    int gGain = std::clamp(getOr("green_gain", 1024), 524, 1524);
+    int bGain = std::clamp(getOr("blue_gain", 1024), 524, 1524);
+    m_edRedGain.Value(rGain);
+    m_edGreenGain.Value(gGain);
+    m_edBlueGain.Value(bGain);
+    if (m_edRedGainBox) m_edRedGainBox.Text(std::to_wstring(rGain));
+    if (m_edGreenGainBox) m_edGreenGainBox.Text(std::to_wstring(gGain));
+    if (m_edBlueGainBox) m_edBlueGainBox.Text(std::to_wstring(bGain));
 
     m_edGamut.SelectedIndex(IndexOf(kGamuts, getOr("gamut", 0), 0));
     m_edResponse.SelectedIndex(IndexOf(kResponses, getOr("response_time", 2), 1));

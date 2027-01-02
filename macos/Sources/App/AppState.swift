@@ -36,6 +36,18 @@ final class AppState: ObservableObject {
     @Published var updateMessage = ""
     @Published var updateBannerVisible = false
     @Published var settingsOpenNonce = 0
+    @Published var settingsInitialTab = 0
+    @Published var canRestoreSnapshot = false
+
+    @Published var tvAdbBusy = false
+    @Published var tvAdbOnline = false
+    @Published var tvAdbStatus = ""
+    @Published var tv4kStateText = "当前：未检测"
+    @Published var tv4kEnabled: Bool? = nil
+    @Published var tv4kStatus = ""
+    @Published var tv4kStatusIsError = false
+    @Published var tvApkStatus = ""
+    @Published var tvApkStatusIsError = false
 
     var currentVersion: String {
         if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !v.isEmpty {
@@ -44,9 +56,17 @@ final class AppState: ObservableObject {
         return "0.0.0"
     }
 
+    var buildVersionLabel: String {
+        if let c = Bundle.main.infoDictionary?["GProBuildCommit"] as? String, !c.isEmpty {
+            return "v\(currentVersion) (\(c))"
+        }
+        return "v\(currentVersion)"
+    }
+
     private let lanClient = LanClient()
     private let bleClient = BleClient()
     private let presetStore = PresetStore()
+    private let hotkeyManager = PresetHotkeyManager()
     private let volumeInterceptor = VolumeKeyInterceptor()
     private var volumeAccelerator = VolumeStepAccelerator()
     private let hud = VolumeHUD()
@@ -66,6 +86,7 @@ final class AppState: ObservableObject {
     private var adbRefreshInFlight = false
     private var updateCheckInFlight = false
     private var presetsAreUnsavedDefaults = false
+    private var prePresetSnapshot: (payload: [String: Int], isHdr: Bool)?
 
     init() {
         pollHostDisplay()
@@ -83,6 +104,18 @@ final class AppState: ObservableObject {
         }
         presets = presetStore.presets
         activePresetId = presetStore.activePresetId
+
+        hotkeyManager.onTrigger = { [weak self] presetId in
+            Task { @MainActor in
+                guard let self else { return }
+                guard self.online else {
+                    self.hud.show(title: "无法切换预设", subtitle: "显示器未连接")
+                    return
+                }
+                self.applyPreset(id: presetId)
+            }
+        }
+        hotkeyManager.sync(presets: presets)
 
         lanClient.onStatus = { [weak self] status in
             Task { @MainActor in self?.handleTransportStatus(status, isLan: true) }
@@ -516,12 +549,31 @@ final class AppState: ObservableObject {
         }
 
         let debouncedKeys: Set<String> = ["black_level", "contrast", "saturation", "hue", "sharpness"]
+        let schedulePostRefresh: () -> Void = { [weak self] in
+            guard let self else { return }
+            if key == "picture_mode" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                    self?.refresh(full: true)
+                }
+            } else if key == "freesync" || key == "mode_320" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                    self?.refresh(full: true)
+                }
+            }
+        }
         let dispatchSend: () -> Void = { [weak self] in
             guard let self else { return }
             if self.mode == .adb {
-                DispatchQueue.global(qos: .userInitiated).async { _ = Device.setParamAdb(key, value: value) }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let ok = Device.setParamAdb(key, value: value)
+                    if ok {
+                        DispatchQueue.main.async { schedulePostRefresh() }
+                    }
+                }
             } else {
-                self.sendCompanion(.set(key, value))
+                self.sendCompanion(.set(key, value)) { reply in
+                    if reply?.ok == true { schedulePostRefresh() }
+                }
             }
         }
         if debouncedKeys.contains(key) {
@@ -596,14 +648,63 @@ final class AppState: ObservableObject {
 
     func applyPreset(id: String) {
         guard let preset = presetStore.find(id: id) else { return }
+        let isHdr = monitor.effectiveHdr
+        if online {
+            var snap = PresetStore.capturePictureSlot(from: monitor, isHdr: isHdr, model: effectiveModel)
+            let shared = PresetStore.captureShared(from: monitor, model: effectiveModel)
+            for (k, v) in shared {
+                let group = PresetSchema.keyOptionGroup(k)
+                if group != "picture" && preset.options.isEnabled(group: group) {
+                    snap[k] = v
+                }
+            }
+            if !snap.isEmpty {
+                prePresetSnapshot = (payload: snap, isHdr: isHdr)
+                canRestoreSnapshot = true
+            }
+        }
         presetStore.activePresetId = id
         activePresetId = id
         presetsAreUnsavedDefaults = false
         presetStore.save(to: Config.presetsFileURL())
 
-        let isHdr = monitor.effectiveHdr
         let payload = preset.composePayload(isHdr: isHdr, model: effectiveModel)
+
+        var linkPayload: [String: Int] = [:]
+        var remainingPayload: [String: Int] = [:]
+        var willChangeLink = false
+        for (k, v) in payload {
+            if k == "source" || k == "mode_320" || k == "freesync" {
+                linkPayload[k] = v
+                let differs = !monitor.fullStateLoaded
+                    || (k == "source" && v != monitor.source)
+                    || (k == "mode_320" && v != monitor.mode320)
+                    || (k == "freesync" && v != monitor.freesync)
+                if differs { willChangeLink = true }
+            } else {
+                remainingPayload[k] = v
+            }
+        }
+
+        if willChangeLink && !remainingPayload.isEmpty && mode != .adb,
+           let linkJson = PresetStore.encodePayloadJson(linkPayload) {
+            hud.show(title: "预设组 · \(preset.name)", subtitle: "正在切换刷新率/同步模式，随后应用画面参数…")
+            sendCompanion(.preset(linkJson)) { [weak self] _ in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self] in
+                    self?.applyPresetPayload(remainingPayload, presetName: preset.name, isHdr: isHdr, showHud: true)
+                }
+            }
+            return
+        }
+
         applyPresetPayload(payload, presetName: preset.name, isHdr: isHdr, showHud: true)
+    }
+
+    func restorePrePresetSnapshot() {
+        guard let snap = prePresetSnapshot, online else { return }
+        prePresetSnapshot = nil
+        canRestoreSnapshot = false
+        applyPresetPayload(snap.payload, presetName: "切换前状态", isHdr: snap.isHdr, showHud: true)
     }
 
     private func applyPresetPayload(_ payload: [String: Int], presetName: String, isHdr: Bool, showHud: Bool) {
@@ -684,12 +785,47 @@ final class AppState: ObservableObject {
         }
     }
 
-    func captureCurrentAsPreset(name: String, options: PresetOptions = PresetOptions()) {
-        _ = presetStore.captureNew(name: name, from: monitor, options: options, model: effectiveModel)
+    @discardableResult
+    func captureCurrentAsPreset(name: String, options: PresetOptions = PresetOptions()) -> PresetGroup {
+        let created = presetStore.captureNew(name: name, from: monitor, options: options, model: effectiveModel)
         presets = presetStore.presets
         activePresetId = presetStore.activePresetId
         presetsAreUnsavedDefaults = false
         presetStore.save(to: Config.presetsFileURL())
+        return created
+    }
+
+    @discardableResult
+    func overwritePresetSlot(id: String) -> Bool {
+        guard online, presetStore.overwriteSlot(id: id, from: monitor, model: effectiveModel) else { return false }
+        presets = presetStore.presets
+        presetsAreUnsavedDefaults = false
+        presetStore.save(to: Config.presetsFileURL())
+        return true
+    }
+
+    @discardableResult
+    func clonePreset(id: String) -> PresetGroup? {
+        guard let copy = presetStore.clone(id: id) else { return nil }
+        presets = presetStore.presets
+        presetsAreUnsavedDefaults = false
+        presetStore.save(to: Config.presetsFileURL())
+        return copy
+    }
+
+    func movePreset(id: String, offset: Int) {
+        guard presetStore.move(id: id, offset: offset) else { return }
+        presets = presetStore.presets
+        presetsAreUnsavedDefaults = false
+        presetStore.save(to: Config.presetsFileURL())
+    }
+
+    func updatePreset(_ preset: PresetGroup) {
+        guard presetStore.update(preset) else { return }
+        presets = presetStore.presets
+        presetsAreUnsavedDefaults = false
+        presetStore.save(to: Config.presetsFileURL())
+        hotkeyManager.sync(presets: presets)
     }
 
     func updatePresetOptions(id: String, options: PresetOptions) {
@@ -718,6 +854,7 @@ final class AppState: ObservableObject {
             activePresetId = presetStore.activePresetId
             presetsAreUnsavedDefaults = false
             presetStore.save(to: Config.presetsFileURL())
+            hotkeyManager.sync(presets: presets)
         }
         return result
     }
@@ -729,6 +866,7 @@ final class AppState: ObservableObject {
             activePresetId = presetStore.activePresetId
             presetsAreUnsavedDefaults = false
             presetStore.save(to: Config.presetsFileURL())
+            hotkeyManager.sync(presets: presets)
         }
         return result
     }
@@ -739,6 +877,149 @@ final class AppState: ObservableObject {
         activePresetId = presetStore.activePresetId
         presetsAreUnsavedDefaults = false
         presetStore.save(to: Config.presetsFileURL())
+        hotkeyManager.sync(presets: presets)
+    }
+
+    // MARK: - TV Zone (ADB Maintenance: 4K UI & Third-Party APK)
+
+    func probeTvAdb(address raw: String) {
+        guard !tvAdbBusy else { return }
+        guard let target = Config.normalizeAdb(raw) else {
+            tvAdbOnline = false
+            tvAdbStatus = "请输入有效的显示器 IP 地址（如 192.168.1.100）"
+            return
+        }
+        tvAdbBusy = true
+        tvAdbStatus = "正在检测 ADB 连接 (\(target))..."
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard Adb.binary() != nil else {
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.tvAdbBusy = false
+                    self.tvAdbOnline = false
+                    self.tvAdbStatus = "未找到 adb 工具"
+                }
+                return
+            }
+            guard Adb.connectTo(target) else {
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.tvAdbBusy = false
+                    self.tvAdbOnline = false
+                    self.tvAdbStatus = "ADB 连接失败：请确认显示器已开启「网络 ADB 调试」且与 Mac 在同一局域网。"
+                    self.tv4kEnabled = nil
+                    self.tv4kStateText = "当前：未连接"
+                }
+                return
+            }
+            let wmOut = Adb.shellOn(target, "wm size", timeout: 5) ?? ""
+            var is4k: Bool? = nil
+            if wmOut.contains("Override size:") {
+                is4k = wmOut.contains("3840x2160")
+            } else if wmOut.contains("Physical size:") {
+                is4k = wmOut.contains("3840x2160")
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.tvAdbBusy = false
+                self.tvAdbOnline = true
+                self.tvAdbStatus = "ADB 已连接（\(target)）"
+                self.tv4kEnabled = is4k
+                if let is4k {
+                    self.tv4kStateText = is4k ? "当前：4K UI" : "当前：1080p 默认"
+                } else {
+                    self.tv4kStateText = "当前：未知"
+                }
+            }
+        }
+    }
+
+    func setTv4kMode(address raw: String, enable: Bool) {
+        guard !tvAdbBusy else { return }
+        guard let target = Config.normalizeAdb(raw) else {
+            tv4kStatus = "请先填写有效的显示器 ADB 地址。"
+            tv4kStatusIsError = true
+            return
+        }
+        tvAdbBusy = true
+        tv4kStatusIsError = false
+        tv4kStatus = enable ? "正在写入 4K UI 参数并重启显示器..." : "正在恢复默认 1080p UI 并重启显示器..."
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard Adb.connectTo(target) else {
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.tvAdbBusy = false
+                    self.tvAdbOnline = false
+                    self.tv4kStatus = "ADB 连接失败，无法修改分辨率。"
+                    self.tv4kStatusIsError = true
+                }
+                return
+            }
+            let r1 = Adb.shellOn(target, enable ? "wm size 3840x2160" : "wm size reset", timeout: 5)
+            let r2 = r1 != nil ? Adb.shellOn(target, enable ? "wm density 640" : "wm density reset", timeout: 5) : nil
+            if r1 != nil && r2 != nil {
+                _ = Adb.shellOn(target, "reboot", timeout: 4)
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.tvAdbBusy = false
+                if r1 != nil && r2 != nil {
+                    self.tv4kEnabled = enable
+                    self.tv4kStateText = enable ? "当前：4K UI（重启后生效）" : "当前：1080p 默认（重启后生效）"
+                    self.tv4kStatus = enable
+                        ? "已下发 4K UI (3840×2160 / DPI 640)，显示器正在重启..."
+                        : "已恢复默认 1080p UI，显示器正在重启..."
+                    self.tv4kStatusIsError = false
+                } else {
+                    self.tv4kStatus = "下发失败，请检查 ADB 连接状态后重试。"
+                    self.tv4kStatusIsError = true
+                }
+            }
+        }
+    }
+
+    func installThirdPartyApk(address raw: String, fileURL: URL) {
+        guard !tvAdbBusy else { return }
+        guard fileURL.pathExtension.lowercased() == "apk" else {
+            tvApkStatus = "请选择 .apk 格式的安装包文件。"
+            tvApkStatusIsError = true
+            return
+        }
+        guard let target = Config.normalizeAdb(raw) else {
+            tvApkStatus = "请先填写有效的显示器 ADB 地址。"
+            tvApkStatusIsError = true
+            return
+        }
+        let fileName = fileURL.lastPathComponent
+        let path = fileURL.path
+        tvAdbBusy = true
+        tvApkStatusIsError = false
+        tvApkStatus = "正在安装 \(fileName)..."
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard Adb.connectTo(target) else {
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.tvAdbBusy = false
+                    self.tvAdbOnline = false
+                    self.tvApkStatus = "ADB 连接失败，请确认显示器已开启「网络 ADB 调试」。"
+                    self.tvApkStatusIsError = true
+                }
+                return
+            }
+            let ok = Adb.installApkOn(target, path)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.tvAdbBusy = false
+                self.tvAdbOnline = true
+                if ok {
+                    self.tvApkStatus = "安装成功：\(fileName)"
+                    self.tvApkStatusIsError = false
+                } else {
+                    self.tvApkStatus = "安装失败：\(fileName)（请检查安装包签名或显示器存储空间）"
+                    self.tvApkStatusIsError = true
+                }
+            }
+        }
     }
 
     // MARK: - Discovery & One-Click Companion APK Install

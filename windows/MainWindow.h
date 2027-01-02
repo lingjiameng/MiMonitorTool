@@ -187,6 +187,9 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::Slider m_redGainSlider{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Slider m_greenGainSlider{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Slider m_blueGainSlider{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBox m_redGainBox{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBox m_greenGainBox{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBox m_blueGainBox{ nullptr };
 
     // Game Tab
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_mode320Switch{ nullptr };

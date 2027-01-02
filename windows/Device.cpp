@@ -502,7 +502,7 @@ bool Device::QueryQuickStateAdb(GPro::MonitorState& s)
     if (vals.count("picture_preset_scenario")) s.pictureScenario = vals["picture_preset_scenario"];
     if (vals.count("picture_local_dimming")) s.localDimming = std::clamp(vals["picture_local_dimming"], 0, 3);
     if (vals.count("power_picture_off")) s.screenOff = (vals["power_picture_off"] == 0);
-    s.monitorHdr = GPro::IsHdrPictureMode(s.pictureScenario >= 0 ? s.pictureScenario : s.pictureMode);
+    s.monitorHdr = s.IsHdrScene();
 
     if (auto vol = QueryVolume())
     {

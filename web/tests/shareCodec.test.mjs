@@ -16,7 +16,7 @@ import {
   pruneInactiveSharedSubkeys,
   sanitizePresetForExport,
 } from '../src/core/presetEngine.ts'
-import { createDefaultMonitorState } from '../src/types/monitor.ts'
+import { createDefaultMonitorState, effectiveHdr } from '../src/types/monitor.ts'
 
 let passed = 0
 function check(cond, msg) {
@@ -122,6 +122,18 @@ const batch = decodeShareCodes(`办公：${code2}\n观影：${encoded}`)
 check(batch.results.length === 2, 'batch decoded 2 presets')
 
 const base = defaultPresets('32u_2026')
+// v1.4.0 FULLSTATE on a 27U 2026 in HDR Movie, including the old companion's false flag.
+{
+  const state = { ...createDefaultMonitorState(), pictureMode: 17, pictureScenario: 0, isHdr: false }
+  const movie = defaultPresets('27u_2026').find(p => p.id === 'cinema')
+  const payload = composePresetPayload(movie, effectiveHdr(state), '27u_2026')
+  check(payload.picture_mode === 17 && payload.backlight === 100, 'custom HDR movie selects the HDR slot')
+  check(!effectiveHdr({ ...state, pictureMode: 14 }), 'custom SDR remains SDR')
+  check(effectiveHdr({ ...state, pictureScenario: -1 }), 'missing scene falls back to mode')
+  check(!effectiveHdr({ ...state, pictureScenario: 14 }), 'explicit SDR scene takes priority')
+  check(effectiveHdr({ ...state, pictureScenario: 17, pictureMode: 14 }), 'explicit HDR scene takes priority')
+  check(effectiveHdr({ ...state, pictureMode: 14, isHdr: true }), 'positive companion flag still wins')
+}
 const imp = importShareCodesInto(base, `${code2} ${encoded}`, '27u_2025', 3)
 check(imp.result.ok && imp.result.importedIds.length === 2, 'batch imported 2')
 check(imp.result.modelMismatch && imp.result.sourceModel === '32u_2026', 'batch model mismatch')

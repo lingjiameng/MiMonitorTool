@@ -1,0 +1,74 @@
+name: Build macOS (SwiftUI Universal)
+
+on:
+  push:
+    branches: [main, 'feat/**']
+    tags: ['macos-v*']
+    paths:
+      - 'macos/**'
+      - 'Assets/**'
+      - '.github/workflows/build-macos.yml'
+      - 'LICENSE'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository (SHA-256 compatible)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64)
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH" clone --depth 1 --branch "${GITHUB_REF_NAME}" "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git checkout "${GITHUB_SHA}"
+
+      - name: Run macOS Core Swift unit tests
+        run: |
+          chmod +x macos/test.sh macos/build.sh
+          ./macos/test.sh
+
+      - name: Download official Android ADB for macOS bundle
+        run: |
+          ZIP="$RUNNER_TEMP/platform-tools-darwin.zip"
+          DIR="$RUNNER_TEMP/platform-tools-darwin"
+          curl -fsSL "https://dl.google.com/android/repository/platform-tools-latest-darwin.zip" -o "$ZIP"
+          unzip -q -o "$ZIP" "platform-tools/adb" -d "$DIR"
+          chmod +x "$DIR/platform-tools/adb"
+          echo "BUNDLED_ADB_PATH=$DIR/platform-tools/adb" >> "$GITHUB_ENV"
+
+      - name: Build GProControl.app (macOS Universal arm64 + x86_64)
+        run: ./macos/build.sh
+
+      - name: Package macOS ZIP and DMG
+        run: |
+          VERSION="$(tr -d '\r\n' < windows/VERSION.txt)"
+          mkdir -p macos/dist
+          ditto -c -k --sequesterRsrc --keepParent macos/build/GProControl.app "macos/dist/GProControl-${VERSION}-macOS-universal.zip"
+
+          DMG_STAGE="$RUNNER_TEMP/dmg-stage"
+          rm -rf "$DMG_STAGE"
+          mkdir -p "$DMG_STAGE"
+          cp -R macos/build/GProControl.app "$DMG_STAGE/GProControl.app"
+          ln -s /Applications "$DMG_STAGE/Applications"
+          hdiutil create -volname "GProControl ${VERSION}" \
+            -srcfolder "$DMG_STAGE" \
+            -ov -format UDZO \
+            "macos/dist/GProControl-${VERSION}-macOS-universal.dmg"
+          rm -rf "$DMG_STAGE"
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: GProControl-macOS-universal
+          path: macos/dist/*
+          if-no-files-found: error
+          retention-days: 14

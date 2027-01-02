@@ -56,7 +56,11 @@ find "$work/assets/web" -name '.*' -delete
 find "$work/assets/web" -name '*.map' -delete
 
 "$tools/aapt2" compile --dir res -o "$work/res.zip"
-"$tools/aapt2" link -I "$platform" --manifest AndroidManifest.xml -A "$work/assets" \
+aapt_link_args=(-I "$platform" --manifest AndroidManifest.xml -A "$work/assets")
+if [[ -n "${RELEASE_VERSION:-}" ]]; then
+    aapt_link_args+=(--version-name "$RELEASE_VERSION")
+fi
+"$tools/aapt2" link "${aapt_link_args[@]}" \
     -o "$work/unsigned.apk" "$work/res.zip"
 javac --release 17 -encoding UTF-8 -classpath "$platform" -d "$work/classes" src/com/gprocontrol/ble/*.java
 jar cf "$work/classes.jar" -C "$work/classes" .

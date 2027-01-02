@@ -241,6 +241,8 @@ namespace
         static_cast<DISPLAYCONFIG_DEVICE_INFO_TYPE>(15);
     constexpr DISPLAYCONFIG_DEVICE_INFO_TYPE kSetHdrState =
         static_cast<DISPLAYCONFIG_DEVICE_INFO_TYPE>(16);
+    constexpr DISPLAYCONFIG_DEVICE_INFO_TYPE kSetWcgState =
+        static_cast<DISPLAYCONFIG_DEVICE_INFO_TYPE>(17);
 
     enum GProAdvancedColorMode : UINT32
     {
@@ -287,10 +289,25 @@ namespace
         };
     };
 
+    struct GProDisplayConfigSetWcgState
+    {
+        DISPLAYCONFIG_DEVICE_INFO_HEADER header;
+        union
+        {
+            struct
+            {
+                UINT32 enableWcg : 1;
+                UINT32 reserved : 31;
+            };
+            UINT32 value;
+        };
+    };
+
     static_assert(sizeof(GProDisplayConfigGetAdvancedColorInfo2) == 36, "Unexpected DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2 size");
     static_assert(sizeof(GProDisplayConfigSetHdrState) == 24, "Unexpected DISPLAYCONFIG_SET_HDR_STATE size");
+    static_assert(sizeof(GProDisplayConfigSetWcgState) == 24, "Unexpected DISPLAYCONFIG_SET_WCG_STATE size");
 
-    std::optional<bool> QueryPathHdrActive(DISPLAYCONFIG_PATH_INFO const& path)
+    std::optional<HdrMonitor::DisplayColorState> QueryPathColorState(DISPLAYCONFIG_PATH_INFO const& path)
     {
         GProDisplayConfigGetAdvancedColorInfo2 getInfo2{};
         getInfo2.header.type = kGetAdvancedColorInfo2;
@@ -298,7 +315,13 @@ namespace
         getInfo2.header.adapterId = path.targetInfo.adapterId;
         getInfo2.header.id = path.targetInfo.id;
         if (DisplayConfigGetDeviceInfo(&getInfo2.header) == ERROR_SUCCESS)
-            return (getInfo2.activeColorMode == GProAdvancedColorModeHdr);
+        {
+            if (getInfo2.activeColorMode == GProAdvancedColorModeHdr)
+                return HdrMonitor::DisplayColorState::Hdr;
+            if (getInfo2.activeColorMode == GProAdvancedColorModeWcg)
+                return HdrMonitor::DisplayColorState::Wcg;
+            return HdrMonitor::DisplayColorState::Sdr;
+        }
 
         DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO getInfo{};
         getInfo.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;
@@ -306,13 +329,15 @@ namespace
         getInfo.header.adapterId = path.targetInfo.adapterId;
         getInfo.header.id = path.targetInfo.id;
         if (DisplayConfigGetDeviceInfo(&getInfo.header) == ERROR_SUCCESS)
-            return (getInfo.advancedColorEnabled && !getInfo.wideColorEnforced);
+            return (getInfo.advancedColorEnabled && !getInfo.wideColorEnforced)
+                ? HdrMonitor::DisplayColorState::Hdr
+                : HdrMonitor::DisplayColorState::Sdr;
 
         return std::nullopt;
     }
 }
 
-std::optional<bool> HdrMonitor::QueryWindowsHdrEnabled(std::wstring const& targetDeviceName)
+std::optional<HdrMonitor::DisplayColorState> HdrMonitor::QueryDisplayColorState(std::wstring const& targetDeviceName)
 {
     // Strictly require a resolved target display — never fall back to unrelated screens
     // when controlling a monitor remotely over LAN/BLE.
@@ -341,15 +366,22 @@ std::optional<bool> HdrMonitor::QueryWindowsHdrEnabled(std::wstring const& targe
             continue;
         if (targetDeviceName != sourceName.viewGdiDeviceName)
             continue;
-        return QueryPathHdrActive(path);
+        return QueryPathColorState(path);
     }
 
     return std::nullopt;
 }
 
-HdrMonitor::HdrToggleResult HdrMonitor::SetWindowsHdrEnabled(bool enable, std::wstring const& targetDeviceName)
+std::optional<bool> HdrMonitor::QueryWindowsHdrEnabled(std::wstring const& targetDeviceName)
 {
-    // Strictly require a resolved target display — never toggle HDR on all connected monitors
+    auto state = QueryDisplayColorState(targetDeviceName);
+    if (!state) return std::nullopt;
+    return (*state == DisplayColorState::Hdr);
+}
+
+HdrMonitor::HdrToggleResult HdrMonitor::SetDisplayColorState(DisplayColorState targetState, std::wstring const& targetDeviceName)
+{
+    // Strictly require a resolved target display — never toggle HDR/WCG on all connected monitors
     if (targetDeviceName.empty())
         return HdrToggleResult::Failed;
 
@@ -376,8 +408,8 @@ HdrMonitor::HdrToggleResult HdrMonitor::SetWindowsHdrEnabled(bool enable, std::w
         if (targetDeviceName != sourceName.viewGdiDeviceName)
             continue;
 
-        // Prefer Windows 11 24H2+ separated HDR API so Auto Color Management (ACM / WCG)
-        // in SDR mode is not misidentified as HDR already enabled.
+        // Prefer Windows 11 24H2+ separated HDR/WCG API so Auto Color Management (ACM / WCG)
+        // in SDR mode is distinguished from HDR and can be restored cleanly after EDID switches.
         GProDisplayConfigGetAdvancedColorInfo2 getInfo2{};
         getInfo2.header.type = kGetAdvancedColorInfo2;
         getInfo2.header.size = sizeof(getInfo2);
@@ -385,25 +417,79 @@ HdrMonitor::HdrToggleResult HdrMonitor::SetWindowsHdrEnabled(bool enable, std::w
         getInfo2.header.id = path.targetInfo.id;
         if (DisplayConfigGetDeviceInfo(&getInfo2.header) == ERROR_SUCCESS)
         {
-            if (!getInfo2.highDynamicRangeSupported)
-                return HdrToggleResult::Failed;
+            if (targetState == DisplayColorState::Hdr)
+            {
+                if (!getInfo2.highDynamicRangeSupported)
+                    return HdrToggleResult::Failed;
+                if (getInfo2.activeColorMode == GProAdvancedColorModeHdr)
+                    return HdrToggleResult::AlreadyMatched;
 
-            bool const hdrActive = (getInfo2.activeColorMode == GProAdvancedColorModeHdr);
-            if (hdrActive == enable)
+                GProDisplayConfigSetHdrState setHdr{};
+                setHdr.header.type = kSetHdrState;
+                setHdr.header.size = sizeof(setHdr);
+                setHdr.header.adapterId = path.targetInfo.adapterId;
+                setHdr.header.id = path.targetInfo.id;
+                setHdr.enableHdr = 1u;
+                return DisplayConfigSetDeviceInfo(&setHdr.header) == ERROR_SUCCESS
+                    ? HdrToggleResult::Changed
+                    : HdrToggleResult::Failed;
+            }
+
+            if (targetState == DisplayColorState::Sdr)
+            {
+                if (getInfo2.activeColorMode != GProAdvancedColorModeHdr)
+                    return HdrToggleResult::AlreadyMatched;
+
+                GProDisplayConfigSetHdrState setHdr{};
+                setHdr.header.type = kSetHdrState;
+                setHdr.header.size = sizeof(setHdr);
+                setHdr.header.adapterId = path.targetInfo.adapterId;
+                setHdr.header.id = path.targetInfo.id;
+                setHdr.enableHdr = 0u;
+                return DisplayConfigSetDeviceInfo(&setHdr.header) == ERROR_SUCCESS
+                    ? HdrToggleResult::Changed
+                    : HdrToggleResult::Failed;
+            }
+
+            // targetState == DisplayColorState::Wcg
+            if (getInfo2.activeColorMode == GProAdvancedColorModeWcg)
                 return HdrToggleResult::AlreadyMatched;
 
-            GProDisplayConfigSetHdrState setHdr{};
-            setHdr.header.type = kSetHdrState;
-            setHdr.header.size = sizeof(setHdr);
-            setHdr.header.adapterId = path.targetInfo.adapterId;
-            setHdr.header.id = path.targetInfo.id;
-            setHdr.enableHdr = enable ? 1u : 0u;
-            return DisplayConfigSetDeviceInfo(&setHdr.header) == ERROR_SUCCESS
-                ? HdrToggleResult::Changed
-                : HdrToggleResult::Failed;
+            bool changed = false;
+            if (getInfo2.activeColorMode == GProAdvancedColorModeHdr)
+            {
+                GProDisplayConfigSetHdrState setHdr{};
+                setHdr.header.type = kSetHdrState;
+                setHdr.header.size = sizeof(setHdr);
+                setHdr.header.adapterId = path.targetInfo.adapterId;
+                setHdr.header.id = path.targetInfo.id;
+                setHdr.enableHdr = 0u;
+                if (DisplayConfigSetDeviceInfo(&setHdr.header) != ERROR_SUCCESS)
+                    return HdrToggleResult::Failed;
+                changed = true;
+                if (DisplayConfigGetDeviceInfo(&getInfo2.header) != ERROR_SUCCESS)
+                    return HdrToggleResult::Changed;
+            }
+
+            if (getInfo2.activeColorMode == GProAdvancedColorModeSdr &&
+                getInfo2.wideColorSupported && !getInfo2.advancedColorLimitedByPolicy)
+            {
+                GProDisplayConfigSetWcgState setWcg{};
+                setWcg.header.type = kSetWcgState;
+                setWcg.header.size = sizeof(setWcg);
+                setWcg.header.adapterId = path.targetInfo.adapterId;
+                setWcg.header.id = path.targetInfo.id;
+                setWcg.enableWcg = 1u;
+                if (DisplayConfigSetDeviceInfo(&setWcg.header) == ERROR_SUCCESS)
+                    changed = true;
+                else if (!changed)
+                    return HdrToggleResult::Failed;
+            }
+            return changed ? HdrToggleResult::Changed : HdrToggleResult::AlreadyMatched;
         }
 
-        // Fallback for Windows 10 / Windows 11 <= 23H2
+        // Fallback for Windows 10 / Windows 11 <= 23H2 (never use legacy HDR toggle for WCG)
+        bool const enable = (targetState == DisplayColorState::Hdr);
         DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO getInfo{};
         getInfo.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;
         getInfo.header.size = sizeof(getInfo);
@@ -429,4 +515,9 @@ HdrMonitor::HdrToggleResult HdrMonitor::SetWindowsHdrEnabled(bool enable, std::w
             : HdrToggleResult::Failed;
     }
     return HdrToggleResult::Failed;
+}
+
+HdrMonitor::HdrToggleResult HdrMonitor::SetWindowsHdrEnabled(bool enable, std::wstring const& targetDeviceName)
+{
+    return SetDisplayColorState(enable ? DisplayColorState::Hdr : DisplayColorState::Sdr, targetDeviceName);
 }

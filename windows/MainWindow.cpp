@@ -45,6 +45,32 @@ namespace
         return nullptr;
     }
 
+    void HideTextBoxDeleteButton(DependencyObject const& node)
+    {
+        if (!node) return;
+        int count = VisualTreeHelper::GetChildrenCount(node);
+        for (int i = 0; i < count; ++i)
+        {
+            auto child = VisualTreeHelper::GetChild(node, i);
+            if (auto fe = child.try_as<FrameworkElement>(); fe && fe.Name() == L"DeleteButton")
+            {
+                fe.Width(0);
+                fe.MinWidth(0);
+                fe.MaxWidth(0);
+                fe.Margin(ThicknessHelper::FromLengths(0, 0, 0, 0));
+                fe.Opacity(0);
+                fe.IsHitTestVisible(false);
+                if (auto ctrl = child.try_as<Control>())
+                {
+                    ctrl.Padding(ThicknessHelper::FromLengths(0, 0, 0, 0));
+                    ctrl.IsTabStop(false);
+                }
+                return;
+            }
+            HideTextBoxDeleteButton(child);
+        }
+    }
+
     std::wstring FormatInt(double v) { return std::to_wstring(static_cast<int>(std::lround(v))); }
 
     Button CreateSmallButton(hstring const& text)
@@ -656,16 +682,87 @@ StackPanel MainWindow::BuildPictureTab()
                 static_cast<int>(m_blueGainSlider.Value()));
         }
     };
-    auto addGain = [&](wchar_t const* title, Slider& s) {
+    auto addGain = [&](wchar_t const* title, Slider& s, TextBox& box) {
+        Grid row;
+        row.ColumnSpacing(8);
+        AddColumn(row, GridUnitType::Pixel, 56);
+        AddColumn(row, GridUnitType::Star, 1);
+        AddColumn(row, GridUnitType::Pixel, 52);
+
+        TextBlock lbl;
+        lbl.Text(title);
+        lbl.FontSize(12);
+        lbl.VerticalAlignment(VerticalAlignment::Center);
+        m_secondaryTexts.push_back(lbl);
+        row.Children().Append(lbl);
+
         s = Slider();
-        s.Header(box_value(title));
-        s.Minimum(524); s.Maximum(1524); s.StepFrequency(10); s.Value(1024);
-        s.ValueChanged([commitRgb](auto const&, auto const&) { commitRgb(); });
-        m_rgbGainsSection.Children().Append(s);
+        s.Minimum(524); s.Maximum(1524); s.StepFrequency(1); s.Value(1024);
+        s.VerticalAlignment(VerticalAlignment::Center);
+        Grid::SetColumn(s, 1);
+        row.Children().Append(s);
+
+        box = TextBox();
+        box.Text(L"1024");
+        box.FontSize(12);
+        box.MaxLength(4);
+        box.MinWidth(0);
+        box.TextAlignment(TextAlignment::Center);
+        box.Padding(ThicknessHelper::FromLengths(4, 4, 4, 4));
+        box.MinHeight(28);
+        box.VerticalAlignment(VerticalAlignment::Center);
+        box.Loaded([box](auto const&, auto const&) {
+            HideTextBoxDeleteButton(box);
+        });
+        box.BeforeTextChanging([](TextBox const&, TextBoxBeforeTextChangingEventArgs const& e) {
+            for (wchar_t ch : e.NewText())
+            {
+                if (ch < L'0' || ch > L'9')
+                {
+                    e.Cancel(true);
+                    return;
+                }
+            }
+        });
+        Grid::SetColumn(box, 2);
+        row.Children().Append(box);
+
+        auto commitBox = [s, box]() {
+            int cur = std::clamp(static_cast<int>(std::lround(s.Value())), 524, 1524);
+            try {
+                std::wstring raw(box.Text());
+                size_t idx = 0;
+                int parsed = std::stoi(raw, &idx);
+                if (idx == raw.size()) {
+                    cur = std::clamp(parsed, 524, 1524);
+                }
+            } catch (...) {}
+            auto normalized = std::to_wstring(cur);
+            if (box.Text() != normalized) box.Text(normalized);
+            if (static_cast<int>(std::lround(s.Value())) != cur) s.Value(cur);
+        };
+
+        s.ValueChanged([commitRgb, box](auto const&, auto const& e) {
+            int v = std::clamp(static_cast<int>(std::lround(e.NewValue())), 524, 1524);
+            if (box.FocusState() == FocusState::Unfocused) {
+                auto txt = std::to_wstring(v);
+                if (box.Text() != txt) box.Text(txt);
+            }
+            commitRgb();
+        });
+        box.LostFocus([commitBox](auto const&, auto const&) { commitBox(); });
+        box.KeyDown([commitBox](auto const&, auto const& e) {
+            if (e.Key() == winrt::Windows::System::VirtualKey::Enter) {
+                commitBox();
+                e.Handled(true);
+            }
+        });
+
+        m_rgbGainsSection.Children().Append(row);
     };
-    addGain(L"红增益 (524-1524)", m_redGainSlider);
-    addGain(L"绿增益 (524-1524)", m_greenGainSlider);
-    addGain(L"蓝增益 (524-1524)", m_blueGainSlider);
+    addGain(L"红增益", m_redGainSlider, m_redGainBox);
+    addGain(L"绿增益", m_greenGainSlider, m_greenGainBox);
+    addGain(L"蓝增益", m_blueGainSlider, m_blueGainBox);
     tab.Children().Append(m_rgbGainsSection);
 
     Grid row2;
@@ -1418,6 +1515,12 @@ void MainWindow::UpdatePictureControls()
     m_redGainSlider.Value(m.redGain);
     m_greenGainSlider.Value(m.greenGain);
     m_blueGainSlider.Value(m.blueGain);
+    m_redGainSlider.IsEnabled(online);
+    m_greenGainSlider.IsEnabled(online);
+    m_blueGainSlider.IsEnabled(online);
+    if (m_redGainBox) { if (m_redGainBox.FocusState() == FocusState::Unfocused) m_redGainBox.Text(std::to_wstring(m.redGain)); m_redGainBox.IsEnabled(online); }
+    if (m_greenGainBox) { if (m_greenGainBox.FocusState() == FocusState::Unfocused) m_greenGainBox.Text(std::to_wstring(m.greenGain)); m_greenGainBox.IsEnabled(online); }
+    if (m_blueGainBox) { if (m_blueGainBox.FocusState() == FocusState::Unfocused) m_blueGainBox.Text(std::to_wstring(m.blueGain)); m_blueGainBox.IsEnabled(online); }
 
     m_gamutCombo.SelectedIndex(IndexOfValue(kGamutValues, m.gamut));       m_gamutCombo.IsEnabled(online);
     m_responseCombo.SelectedIndex(IndexOfValue(kResponseValues, m.responseTime)); m_responseCombo.IsEnabled(online);

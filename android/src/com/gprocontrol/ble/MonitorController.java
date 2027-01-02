@@ -1355,7 +1355,8 @@ final class MonitorController {
         if (ld >= 0 && ld <= 3) body.put("localDimming", ld);
         int pOff = setting("power_picture_off", 1);
         body.put("screenOff", pOff == 0);
-        body.put("isHdr", isHdrMode(scenario >= 0 ? scenario : pm));
+        // Custom (0) is used for both SDR and HDR, e.g. HDR Movie (17) on 27U 2026.
+        body.put("isHdr", isHdrMode(scenario > 0 ? scenario : pm));
         addDeviceIdentity(body);
     }
 

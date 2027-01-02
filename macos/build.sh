@@ -4,14 +4,33 @@ cd "$(dirname "$0")/.."
 
 VERSION="${RELEASE_VERSION:-$(tr -d '\r\n' < windows/VERSION.txt)}"
 APP="macos/build/GProControl.app"
-rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+BIN_DIR="macos/build/bin"
+rm -rf "$APP" "$BIN_DIR"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$BIN_DIR"
 
 swiftc -O -swift-version 5 -parse-as-library \
   -target arm64-apple-macos13.0 \
   macos/Sources/Core/*.swift \
   macos/Sources/App/*.swift \
-  -o "$APP/Contents/MacOS/GProControl"
+  -o "$BIN_DIR/GProControl-arm64"
+
+swiftc -O -swift-version 5 -parse-as-library \
+  -target x86_64-apple-macos13.0 \
+  macos/Sources/Core/*.swift \
+  macos/Sources/App/*.swift \
+  -o "$BIN_DIR/GProControl-x86_64"
+
+lipo -create \
+  "$BIN_DIR/GProControl-arm64" \
+  "$BIN_DIR/GProControl-x86_64" \
+  -output "$APP/Contents/MacOS/GProControl"
+rm -rf "$BIN_DIR"
+lipo -info "$APP/Contents/MacOS/GProControl"
+
+BUILD_COMMIT=""
+if [[ -z "${RELEASE_VERSION:-}" ]]; then
+  BUILD_COMMIT="$(git rev-parse --short HEAD 2>/dev/null || true)"
+fi
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -20,11 +39,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <dict>
     <key>CFBundleName</key><string>GProControl</string>
     <key>CFBundleDisplayName</key><string>GProControl</string>
-    <key>CFBundleIdentifier</key><string>com.lingjiameng.gprocontrol</string>
+    <key>CFBundleIdentifier</key><string>com.gprocontrol.app</string>
     <key>CFBundleExecutable</key><string>GProControl</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>${VERSION}</string>
     <key>CFBundleVersion</key><string>${VERSION}</string>
+    <key>GProBuildCommit</key><string>${BUILD_COMMIT}</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>

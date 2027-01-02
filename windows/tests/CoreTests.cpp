@@ -48,6 +48,18 @@ static int TestMonitorMappings()
     }
 
     // Picture mode grouping & SDR/HDR routing
+    MonitorState custom{};
+    custom.pictureScenario = 0;
+    custom.pictureMode = 17;
+    CHECK(custom.IsHdrScene() && custom.EffectiveHdr());
+    custom.pictureMode = 14;
+    CHECK(!custom.EffectiveHdr());
+    custom.pictureScenario = 17;
+    CHECK(custom.EffectiveHdr());
+    custom.pictureScenario = 14;
+    custom.pictureMode = 17;
+    CHECK(!custom.EffectiveHdr());
+
     CHECK(PrimaryPictureMode(14) == 14);
     CHECK(PrimaryPictureMode(18) == 14);
     CHECK(PrimaryPictureMode(73) == 14);

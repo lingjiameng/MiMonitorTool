@@ -922,21 +922,63 @@ bool Device::InstallCompanionApp(
 
     report(L"4/5 正在授予权限与后台保活白名单…");
     constexpr wchar_t kPkg[] = L"com.gprocontrol.ble";
+    constexpr wchar_t kAccShort[] = L"com.gprocontrol.ble/.KeepAliveAccessibilityService";
     constexpr wchar_t kAcc[] = L"com.gprocontrol.ble/com.gprocontrol.ble.KeepAliveAccessibilityService";
     Adb::ShellOn(adbAddress, std::wstring(L"pm grant ") + kPkg + L" android.permission.BLUETOOTH_ADVERTISE");
     Adb::ShellOn(adbAddress, std::wstring(L"pm grant ") + kPkg + L" android.permission.BLUETOOTH_CONNECT");
     Adb::ShellOn(adbAddress, std::wstring(L"pm grant ") + kPkg + L" android.permission.BLUETOOTH_SCAN");
     Adb::ShellOn(adbAddress, std::wstring(L"pm grant ") + kPkg + L" android.permission.POST_NOTIFICATIONS");
+    Adb::ShellOn(adbAddress, std::wstring(L"pm grant ") + kPkg + L" android.permission.WRITE_SECURE_SETTINGS");
     Adb::ShellOn(adbAddress, std::wstring(L"cmd deviceidle whitelist +") + kPkg);
 
-    auto enabled = Adb::ShellOn(adbAddress, L"settings get secure enabled_accessibility_services").value_or(L"");
-    if (enabled == L"null") enabled.clear();
-    if (enabled.find(kAcc) == std::wstring::npos && enabled.find(L"com.gprocontrol.ble/.KeepAliveAccessibilityService") == std::wstring::npos)
+    auto shellQuote = [](std::wstring const& s) {
+        std::wstring q = L"'";
+        for (wchar_t c : s)
+        {
+            if (c == L'\'') q += L"'\\''";
+            else q.push_back(c);
+        }
+        q.push_back(L'\'');
+        return q;
+    };
+
+    auto enabledOpt = Adb::ShellOn(adbAddress, L"settings get secure enabled_accessibility_services");
+    if (!enabledOpt)
+        enabledOpt = Adb::ShellOn(adbAddress, L"settings get secure enabled_accessibility_services");
+    if (enabledOpt)
     {
-        std::wstring next = enabled.empty() ? std::wstring(kAcc) : (enabled + L":" + kAcc);
-        Adb::ShellOn(adbAddress, L"settings put secure enabled_accessibility_services '" + next + L"'");
+        std::wstring enabled = Util::Trim(*enabledOpt);
+        if (enabled == L"null") enabled.clear();
+
+        std::wstring withoutSelf;
+        bool hadSelf = false;
+        size_t pos = 0;
+        while (pos <= enabled.size())
+        {
+            size_t colon = enabled.find(L':', pos);
+            std::wstring item = Util::Trim((colon == std::wstring::npos) ? enabled.substr(pos) : enabled.substr(pos, colon - pos));
+            if (item == kAcc || item == kAccShort)
+            {
+                hadSelf = true;
+            }
+            else if (!item.empty())
+            {
+                if (!withoutSelf.empty()) withoutSelf.push_back(L':');
+                withoutSelf += item;
+            }
+            if (colon == std::wstring::npos) break;
+            pos = colon + 1;
+        }
+        if (hadSelf)
+        {
+            // Clear any stale Crashed services entry left by an in-place upgrade before re-adding.
+            Adb::ShellOn(adbAddress, L"settings put secure enabled_accessibility_services " + shellQuote(withoutSelf));
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        }
+        std::wstring next = withoutSelf.empty() ? std::wstring(kAcc) : (withoutSelf + L":" + kAcc);
+        Adb::ShellOn(adbAddress, L"settings put secure enabled_accessibility_services " + shellQuote(next));
+        Adb::ShellOn(adbAddress, L"settings put secure accessibility_enabled 1");
     }
-    Adb::ShellOn(adbAddress, L"settings put secure accessibility_enabled 1");
 
     report(L"5/5 正在同步随机配对 Token 并启动服务…");
     std::string tokenUtf8 = Config::WideToUtf8(token);

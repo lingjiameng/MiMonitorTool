@@ -65,6 +65,9 @@ public final class BleControlService extends Service {
     private static final int MAX_PENDING_REPLIES = 64;
     private static final long START_TIMEOUT_MS = 8_000;
     private static final long JAR_RETRY_MS = 60_000;
+    private static final long A11Y_STARTUP_GRACE_MS = 5_000;
+    private static final long A11Y_REBIND_COOLDOWN_MS = 60_000;
+    private static final long A11Y_REBIND_DELAY_MS = 500;
     private static final AdvertiseData SERVICE_DATA = new AdvertiseData.Builder()
             .addServiceUuid(new ParcelUuid(SERVICE)).build();
     private static final byte[] UNAUTHORIZED = reply("AUTH", "unauthorized", null);
@@ -77,6 +80,9 @@ public final class BleControlService extends Service {
     private volatile boolean destroyed;
     private boolean foreground;
     private boolean micFgsActive;
+    private long serviceCreatedAt;
+    private long lastA11yRebindAttemptAt;
+    private final Runnable a11yGraceCheck = this::ensureAccessibilityKeepAlive;
     private HandlerThread thread;
     private Handler worker;
     private BluetoothManager bluetooth;
@@ -160,6 +166,7 @@ public final class BleControlService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        serviceCreatedAt = SystemClock.elapsedRealtime();
         bluetooth = getSystemService(BluetoothManager.class);
         monitor = new MonitorController(this);
         presetStore = new WebPresetStore(createDeviceProtectedStorageContext().getFilesDir(), monitor.resolvedModelId());
@@ -574,35 +581,78 @@ public final class BleControlService extends Service {
         return fallback;
     }
 
-    static void ensureAccessibilityKeepAlive(Context context) {
-        if (context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
+    private static String stripKeepAliveEntries(String enabled, String shortName, String fullName) {
+        if (enabled == null || enabled.isEmpty() || "null".equals(enabled)) return "";
+        StringBuilder out = new StringBuilder();
+        for (String raw : enabled.split(":")) {
+            String item = raw.trim();
+            if (item.isEmpty() || shortName.equals(item) || fullName.equals(item)) continue;
+            if (out.length() > 0) out.append(':');
+            out.append(item);
+        }
+        return out.toString();
+    }
+
+    private void ensureAccessibilityKeepAlive() {
+        if (destroyed || KeepAliveAccessibilityService.isConnected()) return;
+        if (checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
                 != PackageManager.PERMISSION_GRANTED) {
             return;
         }
         try {
-            String pkg = context.getPackageName();
+            String pkg = getPackageName();
             String shortName = pkg + "/.KeepAliveAccessibilityService";
             String fullName = pkg + "/" + pkg + ".KeepAliveAccessibilityService";
             String enabled = Settings.Secure.getString(
-                    context.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+                    getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
             if (enabled == null || "null".equals(enabled)) enabled = "";
+            String withoutSelf = stripKeepAliveEntries(enabled, shortName, fullName);
             boolean present = false;
-            if (!enabled.isEmpty()) {
-                for (String item : enabled.split(":")) {
-                    if (shortName.equals(item) || fullName.equals(item)) {
-                        present = true;
-                        break;
-                    }
+            for (String raw : enabled.split(":")) {
+                String item = raw.trim();
+                if (shortName.equals(item) || fullName.equals(item)) {
+                    present = true;
+                    break;
                 }
             }
+
             if (!present) {
-                String updated = enabled.isEmpty() ? fullName : (enabled + ":" + fullName);
+                String updated = withoutSelf.isEmpty() ? fullName : (withoutSelf + ":" + fullName);
                 Settings.Secure.putString(
-                        context.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, updated);
+                        getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, updated);
                 Settings.Secure.putInt(
-                        context.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 1);
+                        getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 1);
                 Log.i(TAG, "Restored KeepAliveAccessibilityService in enabled_accessibility_services");
+                return;
             }
+
+            // Present in settings but not bound (e.g. stuck in Crashed services after upgrade/kill).
+            long now = SystemClock.elapsedRealtime();
+            long elapsed = now - serviceCreatedAt;
+            if (elapsed < A11Y_STARTUP_GRACE_MS) {
+                worker.removeCallbacks(a11yGraceCheck);
+                worker.postDelayed(a11yGraceCheck, (A11Y_STARTUP_GRACE_MS - elapsed) + 100L);
+                return;
+            }
+            if (lastA11yRebindAttemptAt > 0 && (now - lastA11yRebindAttemptAt) < A11Y_REBIND_COOLDOWN_MS) return;
+            lastA11yRebindAttemptAt = now;
+
+            Log.i(TAG, "Toggling KeepAliveAccessibilityService to clear crashed/unbound state");
+            try {
+                Settings.Secure.putString(
+                        getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, withoutSelf);
+                SystemClock.sleep(A11Y_REBIND_DELAY_MS);
+            } finally {
+                String current = Settings.Secure.getString(
+                        getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+                String clean = stripKeepAliveEntries(current, shortName, fullName);
+                String restored = clean.isEmpty() ? fullName : (clean + ":" + fullName);
+                Settings.Secure.putString(
+                        getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, restored);
+                Settings.Secure.putInt(
+                        getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 1);
+            }
+            Log.i(TAG, "Re-enabled KeepAliveAccessibilityService after toggle");
         } catch (RuntimeException err) {
             Log.w(TAG, "Unable to self-heal accessibility keep-alive", err);
         }
@@ -610,7 +660,7 @@ public final class BleControlService extends Service {
 
     private void checkHealth(boolean probeAdvertising) {
         if (destroyed) return;
-        ensureAccessibilityKeepAlive(this);
+        ensureAccessibilityKeepAlive();
         prepareMonitor();
         if (destroyed) return;
         byte[] updated = MainActivity.token(this).getBytes(StandardCharsets.UTF_8);

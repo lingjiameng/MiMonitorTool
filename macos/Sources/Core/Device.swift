@@ -252,10 +252,21 @@ enum Device {
         }
         _ = Adb.shellOn(adbAddress, "cmd deviceidle whitelist +\(pkg)")
 
+        let accShort = "\(pkg)/.KeepAliveAccessibilityService"
         let acc = "\(pkg)/\(pkg).KeepAliveAccessibilityService"
-        let existingAcc = Adb.shellOn(adbAddress, "settings get secure enabled_accessibility_services") ?? ""
-        if !existingAcc.contains(acc) {
-            let next = (existingAcc.isEmpty || existingAcc == "null") ? acc : "\(existingAcc):\(acc)"
+        if let rawValue = Adb.shellOn(adbAddress, "settings get secure enabled_accessibility_services")
+            ?? Adb.shellOn(adbAddress, "settings get secure enabled_accessibility_services") {
+            let rawAcc = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let existingItems = (rawAcc.isEmpty || rawAcc == "null")
+                ? []
+                : rawAcc.split(separator: ":").map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            let hadSelf = existingItems.contains { $0 == acc || $0 == accShort }
+            let withoutSelf = existingItems.filter { $0 != acc && $0 != accShort }.joined(separator: ":")
+            if hadSelf {
+                _ = Adb.shellOn(adbAddress, "settings put secure enabled_accessibility_services \(shellQuote(withoutSelf))")
+                Thread.sleep(forTimeInterval: 0.5)
+            }
+            let next = withoutSelf.isEmpty ? acc : "\(withoutSelf):\(acc)"
             _ = Adb.shellOn(adbAddress, "settings put secure enabled_accessibility_services \(shellQuote(next))")
             _ = Adb.shellOn(adbAddress, "settings put secure accessibility_enabled 1")
         }

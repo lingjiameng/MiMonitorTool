@@ -668,7 +668,12 @@ public final class MainActivity extends Activity {
         sb.append('\n');
         sb.append("蓝牙服务：").append(BleControlService.status)
                 .append(btReady ? "（已授权）" : "（未授权，仅影响蓝牙）").append('\n');
-        sb.append("无障碍保活：").append(accEnabled ? "已开启" : "未开启（建议开启）").append('\n');
+        boolean canSelfHealAcc = checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
+                == PackageManager.PERMISSION_GRANTED;
+        String accText = !accEnabled ? "未开启（建议开启）"
+                : (KeepAliveAccessibilityService.isConnected() ? "已开启"
+                : (canSelfHealAcc ? "重连中" : "未连接"));
+        sb.append("无障碍保活：").append(accText).append('\n');
         sb.append("电池优化：").append(batteryExempt ? "已忽略省电限制" : "默认（可选）");
         statusView.setText(sb.toString());
     }

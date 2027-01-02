@@ -35,7 +35,8 @@ if [[ ! -x "$adb_path" ]]; then
 fi
 
 package="com.gprocontrol.ble"
-accessibility="$package/.KeepAliveAccessibilityService"
+accessibility_short="$package/.KeepAliveAccessibilityService"
+accessibility="$package/$package.KeepAliveAccessibilityService"
 device=("$adb_path" -s "$serial")
 
 "$adb_path" connect "$serial"
@@ -47,14 +48,28 @@ done
 
 enabled="$( "${device[@]}" shell settings get secure enabled_accessibility_services | tr -d '\r' )"
 [[ "$enabled" != "null" ]] || enabled=""
-case ":$enabled:" in
-    *":$accessibility:"*|*":$package/$package.KeepAliveAccessibilityService:"*) ;;
-    *)
-        updated="${enabled:+$enabled:}$accessibility"
-        quoted="${updated//\'/\'\\\'\'}"
-        "${device[@]}" shell "settings put secure enabled_accessibility_services '$quoted'"
-        ;;
-esac
+without_self=""
+had_self=0
+if [[ -n "$enabled" ]]; then
+    IFS=':' read -r -a acc_items <<< "$enabled"
+    for item in "${acc_items[@]}"; do
+        [[ -n "$item" ]] || continue
+        if [[ "$item" == "$accessibility" || "$item" == "$accessibility_short" ]]; then
+            had_self=1
+        else
+            without_self="${without_self:+$without_self:}$item"
+        fi
+    done
+fi
+sq="'"
+if [[ "$had_self" -eq 1 ]]; then
+    quoted_without="${without_self//$sq/$sq\\$sq$sq}"
+    "${device[@]}" shell "settings put secure enabled_accessibility_services '$quoted_without'"
+    sleep 0.5
+fi
+updated="${without_self:+$without_self:}$accessibility"
+quoted="${updated//$sq/$sq\\$sq$sq}"
+"${device[@]}" shell "settings put secure enabled_accessibility_services '$quoted'"
 "${device[@]}" shell settings put secure accessibility_enabled 1
 
 if [[ -n "$token_hex" ]]; then

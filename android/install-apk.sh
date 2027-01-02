@@ -43,7 +43,6 @@ device=("$adb_path" -s "$serial")
 for permission in BLUETOOTH_ADVERTISE BLUETOOTH_CONNECT BLUETOOTH_SCAN POST_NOTIFICATIONS WRITE_SECURE_SETTINGS; do
     "${device[@]}" shell pm grant "$package" "android.permission.$permission"
 done
-"${device[@]}" shell pm grant "$package" "android.permission.RECORD_AUDIO" || true
 "${device[@]}" shell cmd deviceidle whitelist "+$package"
 
 enabled="$( "${device[@]}" shell settings get secure enabled_accessibility_services | tr -d '\r' )"

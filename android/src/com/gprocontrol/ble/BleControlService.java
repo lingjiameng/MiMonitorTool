@@ -191,7 +191,7 @@ public final class BleControlService extends Service {
             return START_NOT_STICKY;
         }
         boolean wantMicFgs = micOn && micPerm;
-        if (!foreground || (wantMicFgs && !micFgsActive)) {
+        if (!foreground || wantMicFgs != micFgsActive) {
             NotificationManager notifications = getSystemService(NotificationManager.class);
             notifications.createNotificationChannel(new NotificationChannel(
                     CHANNEL, "GProControl", NotificationManager.IMPORTANCE_LOW));

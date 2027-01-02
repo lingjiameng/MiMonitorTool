@@ -289,6 +289,15 @@ void AppState::SyncMicClient()
 void AppState::ToggleMicStream()
 {
     bool next = !Config::MicStreamEnabled();
+    if (next)
+    {
+        auto lanAddr = Config::LanAddress();
+        if (!m_lan || !lanAddr || lanAddr->empty())
+        {
+            ShowActionHud(L"显示器麦克风 · 无法开启", L"请先切换到局域网模式并配置显示器 IP");
+            return;
+        }
+    }
     Config::SetMicStreamEnabled(next);
     SyncMicClient();
     if (next)

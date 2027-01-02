@@ -1366,7 +1366,7 @@ struct SettingsView: View {
                 .toggleStyle(.switch)
             }
 
-            Text("将显示器内置 4 麦阵列以虚拟麦克风形式接入本机（需先在显示器伴侣 App 手动开启「麦克风推流」）。关闭本开关时完全断联、零后台占用。")
+            Text("将显示器内置 4 麦阵列以虚拟麦克风接入本机。需先在显示器伴侣 App 手动开启「麦克风推流」总开关；关闭本开关即彻底断联，零后台占用。")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
 
@@ -1415,7 +1415,7 @@ struct SettingsView: View {
                         in: 0...48,
                         step: 1
                     )
-                    .help("软件增益 0 ~ +48 dB，内置软限幅防爆音")
+                    .help("已内置软限幅防爆音；增益过高会同步放大环境底噪，建议优先使用「3 秒校准」")
                     Text("+\(state.micGainDb) dB")
                         .font(.system(size: 12).monospacedDigit())
                         .foregroundStyle(.secondary)
@@ -1434,21 +1434,24 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                // Row 3: Output audio device picker (CoreAudio) + Refresh
+                // Row 3: Virtual cable picker (auto-match + all CoreAudio devices) + Refresh + Download
                 HStack(spacing: 8) {
-                    Text("输出设备")
+                    Text("虚拟声卡")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                     Picker("", selection: Binding(
                         get: { state.micDevice },
                         set: { state.setMicDevice($0) }
                     )) {
+                        Text("自动匹配虚拟声卡").tag("")
                         let names = state.micOutputDevices.map(\.name)
-                        if !names.contains(where: { $0.caseInsensitiveCompare(state.micDevice) == .orderedSame }) {
-                            Text("\(state.micDevice)（未检测到）").tag(state.micDevice)
+                        if !state.micDevice.isEmpty
+                            && !names.contains(where: { $0.caseInsensitiveCompare(state.micDevice) == .orderedSame }) {
+                            Text("\(state.micDevice)（当前未连接）").tag(state.micDevice)
                         }
                         ForEach(state.micOutputDevices) { dev in
-                            Text(dev.isVirtual ? "\(dev.name) [虚拟声卡]" : dev.name).tag(dev.name)
+                            Text(dev.isVirtual ? "\(dev.name)（虚拟声卡）" : "\(dev.name)（实体设备，慎选）")
+                                .tag(dev.name)
                         }
                     }
                     .labelsHidden()
@@ -1459,32 +1462,18 @@ struct SettingsView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                }
 
-                let hasVirtual = state.micOutputDevices.contains(where: \.isVirtual)
-                HStack(spacing: 6) {
-                    Text(hasVirtual
-                         ? "已检测到虚拟声卡，请在会议/语音软件中选择对应的虚拟麦克风作为输入设备。"
-                         : "未检测到虚拟声卡，请安装开源 BlackHole 2ch 后点击「刷新」。")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(hasVirtual ? Color.secondary : Color.orange)
-                    if !hasVirtual, let url = URL(string: "https://existential.audio/blackhole/") {
-                        Link("下载 BlackHole", destination: url)
-                            .font(.system(size: 11.5))
+                    if let url = URL(string: "https://existential.audio/blackhole/") {
+                        Button("下载 BlackHole") {
+                            NSWorkspace.shared.open(url)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                     }
                 }
 
-                // Row 4: Pin to quick panel + optional global mute hotkey
-                HStack(spacing: 10) {
-                    Toggle("固定到快捷页", isOn: Binding(
-                        get: { state.micPinQuick },
-                        set: { state.setMicPinQuick($0) }
-                    ))
-                    .toggleStyle(.checkbox)
-                    .font(.system(size: 12))
-
-                    Spacer()
-
+                // Row 4: Optional global mute hotkey (left) + Pin to quick panel (right)
+                HStack(spacing: 8) {
                     Text("静音快捷键")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
@@ -1512,9 +1501,26 @@ struct SettingsView: View {
                     .onChange(of: micHkVk) { newVal in
                         state.setMicHotkey(modifiers: UInt32(max(0, micHkMod)), vk: UInt32(max(0, newVal)))
                     }
+
+                    Spacer()
+
+                    Toggle("固定到快捷页", isOn: Binding(
+                        get: { state.micPinQuick },
+                        set: { state.setMicPinQuick($0) }
+                    ))
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 12))
                 }
 
-                Text("内置软限幅防爆音（峰值封顶 -0.18 dBFS），大增益下也不会刺耳削波。")
+                // Row 5: Virtual cable readiness status + detailed usage/privacy note
+                let matchedDev = MicDeviceDiscovery.matchVirtualCable(in: state.micOutputDevices, preferredName: state.micDevice)
+                Text(matchedDev != nil
+                     ? "虚拟声卡：已就绪（\(matchedDev!.name)）"
+                     : "虚拟声卡：未检测到（请安装任意虚拟声卡驱动，如 BlackHole 2ch，然后点击「刷新」）")
+                    .font(.system(size: 12))
+                    .foregroundStyle(matchedDev != nil ? Color.secondary : Color.orange)
+
+                Text("使用方式：本软件会将音频输出至所选虚拟声卡（推荐使用开源 BlackHole 2ch，也支持 Loopback / VB-Cable 等任意虚拟声卡）；请在会议/语音软件的麦克风输入中选择对应的虚拟麦克风（如「BlackHole 2ch」）。已内置软限幅防爆音（增益过高会放大环境底噪，建议优先使用「3 秒校准」）；建议仅在可信局域网内使用。")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }

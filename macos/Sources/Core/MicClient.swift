@@ -93,13 +93,22 @@ enum MicAudioDSP {
 // MARK: - CoreAudio Output Device Enumeration
 
 enum MicDeviceDiscovery {
-    private static let virtualKeywords = [
-        "blackhole", "vb-cable", "cable input", "loopback", "soundflower", "virtual", "existential"
+    private static let loopbackKeywords = [
+        "blackhole", "vb-cable", "cable input", "loopback", "soundflower", "existential", "voicemeeter", "vac"
     ]
+    private static let genericVirtualKeywords = [
+        "virtual"
+    ]
+
+    static func isLoopbackVirtualName(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        return loopbackKeywords.contains { lower.contains($0) }
+    }
 
     static func isVirtualName(_ name: String) -> Bool {
         let lower = name.lowercased()
-        return virtualKeywords.contains { lower.contains($0) }
+        if loopbackKeywords.contains(where: { lower.contains($0) }) { return true }
+        return genericVirtualKeywords.contains { lower.contains($0) }
     }
 
     static func listOutputDevices() -> [MicOutputDevice] {
@@ -144,14 +153,16 @@ enum MicDeviceDiscovery {
         }
 
         result.sort { a, b in
+            let aLoop = isLoopbackVirtualName(a.name)
+            let bLoop = isLoopbackVirtualName(b.name)
+            if aLoop != bLoop { return aLoop }
             if a.isVirtual != b.isVirtual { return a.isVirtual }
             return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
         }
         return result
     }
 
-    static func findVirtualCable(preferredName: String = "BlackHole 2ch") -> MicOutputDevice? {
-        let devices = listOutputDevices()
+    static func matchVirtualCable(in devices: [MicOutputDevice], preferredName: String = "") -> MicOutputDevice? {
         let pref = preferredName.trimmingCharacters(in: .whitespacesAndNewlines)
         if !pref.isEmpty {
             if let exact = devices.first(where: { $0.name.caseInsensitiveCompare(pref) == .orderedSame }) {
@@ -160,11 +171,17 @@ enum MicDeviceDiscovery {
             if let partial = devices.first(where: { $0.name.range(of: pref, options: .caseInsensitive) != nil }) {
                 return partial
             }
+            return nil
         }
-        if pref.isEmpty || pref.caseInsensitiveCompare("BlackHole 2ch") == .orderedSame {
-            return devices.first(where: { $0.isVirtual })
+        // Auto-match: prefer dedicated loopback virtual cables before generic virtual devices.
+        if let loopback = devices.first(where: { isLoopbackVirtualName($0.name) }) {
+            return loopback
         }
-        return nil
+        return devices.first(where: { $0.isVirtual })
+    }
+
+    static func findVirtualCable(preferredName: String = "") -> MicOutputDevice? {
+        matchVirtualCable(in: listOutputDevices(), preferredName: preferredName)
     }
 
     private static func hasOutputChannels(_ deviceId: AudioDeviceID) -> Bool {
@@ -413,7 +430,7 @@ final class MicClient {
         self.hostPort = hostPort
         self.token = token
         self.clientId = clientId
-        self.deviceName = deviceName.isEmpty ? "BlackHole 2ch" : deviceName
+        self.deviceName = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
         self.gain = clampedGain
         self.muted = muted
         self.stopRequested = false
@@ -652,7 +669,7 @@ final class MicClient {
 
             guard let cable = MicDeviceDiscovery.findVirtualCable(preferredName: deviceName) else {
                 showConnecting = true
-                backoffOrPause("未检测到虚拟声卡（请安装 BlackHole 2ch）")
+                backoffOrPause("未检测到虚拟声卡（请安装任意虚拟声卡驱动，如 BlackHole 2ch）")
                 continue
             }
 

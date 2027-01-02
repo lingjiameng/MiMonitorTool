@@ -2077,7 +2077,7 @@ StackPanel SettingsWindow::BuildTvTab()
     AddCol(micHeader, GridUnitType::Auto, 0);
 
     TextBlock micTitle;
-    micTitle.Text(L"显示器麦克风");
+    micTitle.Text(L"显示器远场麦克风");
     micTitle.FontSize(13);
     micTitle.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
     micHeader.Children().Append(micTitle);
@@ -2099,12 +2099,12 @@ StackPanel SettingsWindow::BuildTvTab()
     StackPanel micDescBox;
     micDescBox.Spacing(2);
     TextBlock micDesc;
-    micDesc.Text(L"启用显示器麦克风");
+    micDesc.Text(L"启用显示器远场麦克风");
     micDesc.FontSize(13);
     micDescBox.Children().Append(micDesc);
 
     TextBlock micHint;
-    micHint.Text(L"需先在显示器伴侣 App 手动开启总开关；关闭本开关即彻底断联，零后台占用。");
+    micHint.Text(L"将显示器内置 4 麦阵列以虚拟麦克风接入本机。需先在显示器伴侣 App 手动开启「麦克风推流」总开关；关闭本开关即彻底断联，零后台占用。");
     micHint.FontSize(12);
     micHint.TextWrapping(TextWrapping::Wrap);
     micHint.Foreground(secondaryBrush);
@@ -2374,7 +2374,7 @@ StackPanel SettingsWindow::BuildTvTab()
     m_tvMicDetailsPanel.Children().Append(m_tvMicCableText);
 
     TextBlock micNote;
-    micNote.Text(L"已内置软限幅防爆音（增益过高会放大底噪，建议先用 3 秒校准）；安装 VB-CABLE 后在语音软件选择「CABLE Output」，建议仅在可信局域网使用。");
+    micNote.Text(L"使用方式：本软件会将音频输出至所选虚拟声卡（推荐使用免费 VB-CABLE，也支持 VoiceMeeter 等任意虚拟声卡）；请在会议/语音软件的麦克风输入中选择对应的虚拟麦克风（如 VB-CABLE 对应「CABLE Output」）。已内置软限幅防爆音（增益过高会放大环境底噪，建议优先使用「3 秒校准」）；建议仅在可信局域网内使用。");
     micNote.FontSize(11);
     micNote.TextWrapping(TextWrapping::Wrap);
     micNote.Foreground(secondaryBrush);
@@ -2397,13 +2397,13 @@ void SettingsWindow::RefreshMicOutputDevices()
     m_tvMicDeviceNames.clear();
 
     m_tvMicDeviceNames.push_back(L"CABLE Input");
-    m_tvMicDeviceCombo.Items().Append(box_value(L"自动匹配虚拟声卡（优先 VB-CABLE）"));
+    m_tvMicDeviceCombo.Items().Append(box_value(L"自动匹配虚拟声卡"));
 
     auto devices = Mic::ListOutputDevices();
     for (auto const& d : devices)
     {
         m_tvMicDeviceNames.push_back(d.name);
-        std::wstring label = d.isVirtual ? d.name : (d.name + L"（实体设备，慎选）");
+        std::wstring label = d.isVirtual ? (d.name + L"（虚拟声卡）") : (d.name + L"（实体设备，慎选）");
         m_tvMicDeviceCombo.Items().Append(box_value(label));
     }
 
@@ -2438,7 +2438,7 @@ void SettingsWindow::RefreshMicOutputDevices()
         auto dev = Mic::FindVirtualCable(configured);
         m_tvMicCableText.Text(dev
             ? hstring(L"虚拟声卡：已就绪（" + dev->name + L"）")
-            : L"虚拟声卡：未检测到 VB-CABLE（CABLE Input）或其他环回驱动");
+            : L"虚拟声卡：未检测到（请安装任意虚拟声卡驱动，如 VB-CABLE，然后点击「刷新」）");
     }
 
     m_syncingMic = prevSync;

@@ -624,7 +624,7 @@ namespace Mic
                 if (!cable)
                 {
                     showConnecting = true;
-                    backoffOrPause(L"未检测到虚拟声卡（请安装并启用 VB-CABLE）");
+                    backoffOrPause(L"未检测到虚拟声卡（请安装任意虚拟声卡驱动，如 VB-CABLE）");
                     continue;
                 }
 

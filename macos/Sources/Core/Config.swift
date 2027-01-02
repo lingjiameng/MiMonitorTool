@@ -162,14 +162,15 @@ enum Config {
         }
     }
 
+    /// Empty string means auto-match any available virtual audio loopback device.
     static var micStreamDevice: String {
         get {
-            let v = UserDefaults.standard.string(forKey: micStreamDeviceKey) ?? ""
-            return v.isEmpty ? "BlackHole 2ch" : v
+            (UserDefaults.standard.string(forKey: micStreamDeviceKey) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
         }
         set {
             let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            UserDefaults.standard.set(trimmed.isEmpty ? "BlackHole 2ch" : trimmed, forKey: micStreamDeviceKey)
+            UserDefaults.standard.set(trimmed, forKey: micStreamDeviceKey)
         }
     }
 

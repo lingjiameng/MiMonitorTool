@@ -2,13 +2,7 @@ name: Build Windows (WinUI 3 x64)
 
 on:
   push:
-    branches: [main]
     tags: ['windows-v*']
-    paths:
-      - 'windows/**'
-      - 'Assets/**'
-      - '.github/workflows/build-windows.yml'
-      - 'LICENSE'
   workflow_dispatch:
 
 permissions:

@@ -32,6 +32,7 @@ WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
 ShowLanguageDialog=no
+UsePreviousLanguage=no
 LanguageDetectionMethod=uilanguage
 
 #if FileExists(CompilerPath + "Languages\ChineseSimplified.isl")
@@ -41,8 +42,8 @@ LanguageDetectionMethod=uilanguage
 #endif
 
 [Languages]
-Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "chinesesimplified"; MessagesFile: "{#ChineseSimplifiedIsl}"
+Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
